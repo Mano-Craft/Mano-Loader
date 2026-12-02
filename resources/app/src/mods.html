@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toast Flipper · Mods</title>
+<script>
+  // Inside the game window (electron/main.cjs puts this page in an iframe over
+  // the game): see-through backdrop, the menu as a panel in the middle.
+  if (window.parent !== window) document.documentElement.classList.add('embedded');
+</script>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; align-items: center; justify-content: center; background: #2b1a0e; color: #fff4d6; font: 15px 'Lonos', system-ui, sans-serif; }
+  html.embedded, html.embedded body { background: transparent; }
+  html.embedded body { background: rgba(0, 0, 0, .62); }
+  .panel { display: flex; flex-direction: column; width: 100%; height: 100%; background: #2b1a0e; overflow: hidden; }
+  html.embedded .panel { width: min(900px, calc(100vw - 32px)); height: min(700px, calc(100vh - 32px)); border: 3px solid #8e5b34; border-radius: 16px; box-shadow: 0 18px 44px rgba(0, 0, 0, .65); }
+  header { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 16px; background: #4a2c17; border-bottom: 3px solid #8e5b34; }
+  h1 { margin: 0 auto 0 0; font-size: 22px; }
+  button { min-height: 36px; padding: 4px 14px; border: 2px solid #ffcf7a; border-radius: 10px; background: #c8843c; color: #fff; font: inherit; cursor: pointer; text-shadow: 1px 1px 0 #000; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.tab { border-color: #8e5b34; background: #5c3a21; }
+  button.tab.on { border-color: #ffcf7a; background: #c8843c; }
+  button.off { background: #5c3a21; border-color: #8e5b34; }
+  button.restart { background: #3c7a37; border-color: #9fe08a; }
+  button.close { background: #8e3b26; border-color: #e08a6a; }
+  main { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px 16px 24px; }
+  .info { color: #e8c79a; line-height: 1.4; margin: 0 0 12px; }
+  .info code { background: rgba(0,0,0,.3); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  .notice { min-height: 22px; margin: 0 0 10px; font-weight: bold; color: #b9e3a6; }
+  .notice.bad { color: #ff9c8a; }
+  .card { display: grid; grid-template-columns: 64px 1fr auto; gap: 6px 14px; align-items: start; padding: 12px 14px; margin-bottom: 10px; border: 2px solid #8e5b34; border-radius: 12px; background: #3d2614; }
+  .icon { width: 64px; height: 64px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: rgba(0,0,0,.25); font-size: 34px; overflow: hidden; }
+  .icon img { width: 100%; height: 100%; object-fit: contain; image-rendering: auto; }
+  .card.active { border-color: #9fe08a; background: #2f3a1c; }
+  .name { font-size: 18px; }
+  .meta { font-size: 13px; color: #e8c79a; }
+  .side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  button.reorder { background: #5c3a21; border-color: #8e5b34; }
+  button.reorder.on { background: #c8843c; border-color: #ffcf7a; }
+  button.update-button { background: #3c7a37; border-color: #9fe08a; }
+  .update { font-size: 13px; color: #e8c79a; margin-top: 2px; }
+  .update.new { color: #9fe08a; font-weight: bold; }
+  .update.bad { color: #ff9c8a; }
+  .handle { width: 48px; height: 48px; display: flex; flex-direction: column; justify-content: center; gap: 7px; padding: 0 9px; box-sizing: border-box; border-radius: 10px; cursor: grab; touch-action: none; user-select: none; }
+  .handle:hover { background: rgba(255, 255, 255, .08); }
+  .handle span { display: block; height: 4px; border-radius: 2px; background: #fff4d6; }
+  .card.reordering { align-items: center; }
+  .card.reordering .side { align-self: center; justify-content: center; }
+  .card.reordering .update { display: none; }
+  .offline-now { margin: 0 0 6px; padding: 8px 12px; border-radius: 10px; background: #5a2a1a; border: 2px solid #e08a6a; color: #ffd0bf; font-weight: bold; }
+  .online-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
+  .online-label { font-weight: bold; }
+  .online-hint { font-size: 13px; color: #e8c79a; }
+  button.switch { position: relative; width: 58px; min-height: 0; height: 32px; padding: 0; border-radius: 16px; background: #5c3a21; border-color: #8e5b34; }
+  button.switch.on { background: #3c7a37; border-color: #9fe08a; }
+  button.switch .knob { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff4d6; transition: left .15s ease; }
+  button.switch.on .knob { left: 29px; }
+  .offline-next { margin: 0 0 10px; color: #ffd34f; font-weight: bold; }
+  #list { position: relative; }
+  /* Reordering: the held card follows the mouse, the others slide aside. */
+  .card.sliding { transition: transform .16s ease; }
+  .card.dragging { position: relative; z-index: 5; border-color: #ffcf7a; box-shadow: 0 12px 28px rgba(0, 0, 0, .6); transition: none; }
+  .card.dragging.settling { transition: transform .16s ease; }
+  .card.dragging .handle, body.grabbing, body.grabbing * { cursor: grabbing !important; }
+  body.grabbing { user-select: none; }
+  .loader { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; border: 2px solid #8e5b34; border-radius: 10px; background: #3d2614; }
+  .loader[hidden] { display: none; }
+  .loader .update { margin: 0; }
+  .loader .spacer { flex: 1 1 auto; }
+  .loader button { min-height: 32px; }
+  .warn { font-size: 13px; color: #ffd34f; font-weight: bold; margin-top: 2px; }
+  .problems { grid-column: 1 / -1; margin: 0; padding-left: 18px; color: #ff9c8a; font-size: 13px; }
+  details { grid-column: 1 / -1; font-size: 13px; color: #e8c79a; }
+  details ul { margin: 4px 0 0; padding-left: 18px; }
+  .empty { padding: 20px; text-align: center; color: #e8c79a; border: 2px dashed #8e5b34; border-radius: 12px; }
+  main::-webkit-scrollbar { width: 12px; }
+  main::-webkit-scrollbar-thumb { background: #c8843c; border: 3px solid #2b1a0e; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div class="panel" id="panel" role="dialog" aria-modal="true" aria-labelledby="title">
+  <header>
+    <h1 id="title">Mods</h1>
+    <button type="button" class="tab" data-kind="mods">Mods</button>
+    <button type="button" class="tab" data-kind="textures">Texture Packs</button>
+    <button type="button" id="reorder" class="reorder">Reorder</button>
+    <button type="button" id="open-folder">Open folder</button>
+    <button type="button" id="restart" class="restart" hidden>Restart game</button>
+    <button type="button" id="close" class="close">Close</button>
+  </header>
+  <main>
+    <div class="info" id="info"></div>
+    <div class="loader" id="loader" hidden></div>
+    <div id="offline"></div>
+    <div class="notice" id="notice" role="status"></div>
+    <div id="list"></div>
+  </main>
+</div>
+<script type="module" src="mods-ui.js"></script>
+</body>
+</html>

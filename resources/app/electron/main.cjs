@@ -1,0 +1,500 @@
+// Electron host for Toast Flipper.
+// The game in ../src is served unchanged through the privileged app:// scheme,
+// so dev and packaged builds run the same files with no build step, and
+// fetch(), media and localStorage behave like on a normal https origin.
+const { app, BrowserWindow, protocol, net, ipcMain, shell, screen, session } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const { watchForChanges } = require('./dev-watch.cjs');
+const { createModManager } = require('./mods.cjs');
+
+// ── MOD COPY SETTINGS ──────────────────────────────────────────────────────
+// Save folder in %APPDATA% (the original game uses 'Toast Flipper'), so this
+// copy never touches the real save or its Steam Cloud file.
+const MOD_SAVE_NAME = 'Toast Flipper Mod';
+const MOD_DEMO_SAVE_NAME = 'Toast Flipper Demo Mod';
+// Steam in this copy. true (the default): logged in with Steam like the
+// original, so the online servers work (leaderboards, community levels, races,
+// achievements) - only while MOD_OFFLINE (below) is false. false: no Steam
+// login, so the game sends nothing online with your account.
+const MOD_STEAM = true;
+// Offline. true (the default): the game starts without Steam login and the
+// game window can't reach the internet (no online servers). false: online like
+// the original, unless a mod that is on has "offline": true in its mod.json.
+// Only the start value: the Online switch in the mods menu overrides it and
+// is saved in <game folder>\.modloader-settings.json.
+const MOD_OFFLINE = true;
+// F12 opens the developer tools (to read errors when something breaks).
+const MOD_DEVTOOLS = true;
+// The game version the mods menu shows and checks mods' "gameVersion" against.
+// '' = the version in package.json. Set by hand when an update keeps the old
+// number there (update 1.0.1 still says 1.0.0) - and again after each update.
+const MOD_GAME_VERSION = '1.0.2';
+// The key that opens and closes the mods menu (anywhere in the game, but not
+// while typing in a text field).
+const MOD_MENU_KEY = 'M';
+// The mod loader's own version (shown in the mods menu; a loader update zip
+// is recognized by it).
+const MOD_LOADER_VERSION = '1.0.0';
+// Where the mods menu looks for a newer mod loader: the https address of a
+// version.json like a mod's: { "version": "1.3", "download": "https://.../loader.zip",
+// "notes": "..." }. The mods menu shows an update bar only when that names a
+// newer version. '' = no check.
+const MOD_LOADER_UPDATE_URL = '';
+
+// Dev switches only work from source (`npm run dev`): a packaged release
+// ignores --dev, --unlock-all, --local-server and --playtest on its command
+// line, so players can't turn them on through Steam launch options.
+const fromSource = !app.isPackaged;
+const isDev = fromSource && process.argv.includes('--dev');
+const GAME_ROOT = path.join(__dirname, '..', 'src');
+const GAME_URL = 'app://game/index.html';
+
+// Full game or demo. Packaged demo builds get "edition": "demo" written into
+// their package.json (electron-builder.demo.cjs); `npm run dev:demo` passes --demo.
+const PACKAGE = require('../package.json');
+const EDITION = process.argv.includes('--demo') ? 'demo' : (PACKAGE.edition || 'full');
+// Steam Playtest: the full game, launched as its own Steam app. Playtest builds
+// get "steamAppId": 5444820 stamped in by electron-builder.playtest.cjs;
+// `npm run dev -- --playtest` does the same for testing.
+const PLAYTEST_APP_ID = 5444820;
+const IS_PLAYTEST = EDITION === 'full' && ((fromSource && process.argv.includes('--playtest')) || PACKAGE.steamAppId === PLAYTEST_APP_ID);
+const FULL_NAME = 'Toast Flipper';
+const DEMO_NAME = 'Toast Flipper Demo';
+
+// Each edition keeps its own save folder in %APPDATA%; the full game also reads
+// the demo's save.json to carry demo progress over on first launch.
+// Dev only: --save-root=<folder> runs with saves outside %APPDATA%, e.g. to test
+// a fresh player without touching your own progress.
+const saveRootArg = isDev && process.argv.find((arg) => arg.startsWith('--save-root='));
+const appDataDir = saveRootArg ? path.resolve(saveRootArg.slice('--save-root='.length)) : app.getPath('appData');
+const fullSaveDir = path.join(appDataDir, MOD_SAVE_NAME);
+const demoSaveDir = path.join(appDataDir, MOD_DEMO_SAVE_NAME);
+app.setPath('userData', EDITION === 'demo' ? demoSaveDir : fullSaveDir);
+const SAVE_FILE = path.join(app.getPath('userData'), 'save.json');
+
+// Dev only: forwarded to the page as window.toastHost flags (src/dev-flags.js).
+// --unlock-all opens every level and skin; --local-server talks to `wrangler dev`.
+const DEV_FLAGS = isDev ? [
+  '--toast-dev',
+  ...(process.argv.includes('--unlock-all') ? ['--toast-unlock-all'] : []),
+  ...(process.argv.includes('--local-server') ? ['--toast-local-server'] : []),
+] : [];
+
+// The demo gets its own App ID once it has one; until then it runs without Steam.
+const STEAM_APP_ID = !MOD_STEAM || EDITION === 'demo' ? 0 : IS_PLAYTEST ? PLAYTEST_APP_ID : 5404590;
+
+// Must match the API names configured in Steamworks for that app (see
+// docs/STEAM_ACHIEVEMENTS.md), i.e. every steamId in src/achievements.js. A new
+// achievement needs its name added here after it is created in Steamworks.
+// Achievements are per app in Steamworks: the playtest (App 5444820) needs them
+// created there too, and also has "Playtester", granted on launch. An
+// achievement missing from an app just fails to grant (the crumbs are paid).
+const PLAYTEST_ACHIEVEMENT = 'Playtester';
+const GAME_ACHIEVEMENTS = [
+  'TestAchievement', // First Flip (FIRST_FLIP in the code)
+  'LEVEL_100_CLEAR',
+  'HARD_MODE_CLEAR',
+  'BOSS_BRIOCHE_BARON',
+  'BOSS_BAGUETTE_BANDIT',
+  'BOSS_GRAUBROT_GOLEM',
+  'BOSS_SAUERTEIG_SCHAMANE',
+  'BOSS_PUMPERNICKEL_PANZER',
+  'ONE_FLIP_CLEAR',
+  'BURNT_TOAST',
+  'TOAST_SIMULATOR',
+  'ONLINE_DEBUT',
+  'FIRST_CURSOR',
+  'FIRST_RACE',
+  'FIRST_RACE_WIN',
+  'FIRST_PUBLISH',
+  'FIRST_LIKE',
+  'COMMUNITY_CLEAR',
+  'FIRST_PACK',
+];
+const ALLOWED_ACHIEVEMENTS = new Set(GAME_ACHIEVEMENTS);
+// The leaderboard server only accepts tickets made for it (leaderboard-server/src/index.js).
+const STEAM_TICKET_IDENTITY = 'toast-flipper-server';
+const STEAM_TICKET_LIFETIME_MS = 60 * 1000;
+const ACHIEVEMENT_ATTEMPTS = 5; // Steam may still be loading the player's stats.
+const ACHIEVEMENT_RETRY_MS = 1000;
+
+// Must run before the app is ready, or the overlay (and with it the achievement
+// popup) never draws over the game.
+const steamworks = STEAM_APP_ID ? require('steamworks.js') : null;
+steamworks?.electronEnableSteamOverlay();
+let steamClient = null;
+
+function initSteam() {
+  if (!steamworks) return;
+  // MOD MANAGER: the Online switch (OFFLINE_SWITCH), or a turned-on mod with "offline": true, keeps
+  // this run offline.
+  if (OFFLINE) {
+    console.log(`[mods] offline (no Steam login) because of: ${OFFLINE_SWITCH ? 'the Online switch' : OFFLINE_BECAUSE.join(', ')}`);
+    return;
+  }
+  try {
+    steamClient = steamworks.init(STEAM_APP_ID);
+    if (IS_PLAYTEST) grantAchievement(PLAYTEST_ACHIEVEMENT);
+  } catch (error) {
+    // Steam not running, or the game opened without it: everything else still works.
+    console.warn('[steam] not available:', error.message);
+  }
+}
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+]);
+
+function registerGameProtocol() {
+  protocol.handle('app', async (request) => {
+    const { pathname } = new URL(request.url);
+    // MOD MANAGER: the game page with every mod script added (mods.cjs).
+    if (pathname === '/' || pathname === '/index.html') {
+      const html = fs.readFileSync(path.join(GAME_ROOT, 'index.html'), 'utf8');
+      return new Response(modManager.injectModScripts(html), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    // MOD MANAGER: the story levels that mods replace right now (mods.cjs).
+    if (pathname === '/story-levels/index.js') {
+      return new Response(modManager.storyLevelsModule(), { headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    // MOD MANAGER: "Replace story level" in the Level Builder creates a mod
+    // and turns it on (community-levels.js posts here).
+    if (pathname === '/__mods/story-level' && request.method === 'POST') {
+      let result;
+      try {
+        result = { ok: true, ...modManager.createStoryLevelMod(await request.json()) };
+      } catch (error) {
+        result = { ok: false, error: error.message };
+      }
+      return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+    }
+    // MOD MANAGER: the mods menu (src/mods.html, shown inside the game
+    // window) talks to the mod manager through these routes.
+    if (pathname.startsWith('/__mods/')) {
+      const reply = (result) => new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+      try {
+        const body = request.method === 'POST' ? await request.json() : {};
+        const query = new URL(request.url).searchParams;
+        if (pathname === '/__mods/list') {
+          return reply({ ok: true, value: { ...modManager.list(query.get('kind')), offlineNow: OFFLINE_BECAUSE, offlineNext: modManager.offlineMods(), offlineSwitch: OFFLINE_SWITCH, offlineSwitchNext: offlineChoice(), loader: modManager.loaderInfo() } });
+        }
+        if (pathname === '/__mods/set-active') return reply({ ok: true, value: modManager.setActive(body.kind, body.id, Boolean(body.active)) });
+        if (pathname === '/__mods/set-order') return reply({ ok: true, value: modManager.setOrder(body.kind, body.order) });
+        // Updates: mod.json "updateUrl" -> version.json -> zip (mods.cjs).
+        if (pathname === '/__mods/check-update') return reply({ ok: true, value: await modManager.checkUpdate(body.kind, body.id, { force: Boolean(body.force) }) });
+        if (pathname === '/__mods/update') return reply({ ok: true, value: await modManager.update(body.kind, body.id) });
+        // The mod loader itself: updates from MOD_LOADER_UPDATE_URL.
+        if (pathname === '/__mods/loader-check') return reply({ ok: true, value: await modManager.checkLoaderUpdate({ force: Boolean(body.force) }) });
+        if (pathname === '/__mods/loader-update' && request.method === 'POST') return reply({ ok: true, value: await modManager.updateLoader() });
+        // The Online switch: saved now, used from the next start.
+        if (pathname === '/__mods/set-offline' && request.method === 'POST') {
+          fs.writeFileSync(LOADER_SETTINGS_FILE, JSON.stringify({ ...loaderSettings(), offline: Boolean(body.offline) }, null, 2));
+          return reply({ ok: true, value: offlineChoice() });
+        }
+        if (pathname === '/__mods/open-folder') {
+          const message = await shell.openPath(modManager.folder(body.kind));
+          return reply(message ? { ok: false, error: message } : { ok: true, value: true });
+        }
+        if (pathname === '/__mods/restart' && request.method === 'POST') {
+          setTimeout(() => { app.relaunch(); app.exit(0); }, 150);
+          return reply({ ok: true, value: true });
+        }
+      } catch (error) {
+        return reply({ ok: false, error: error.message });
+      }
+      return reply({ ok: false, error: 'Unknown request.' });
+    }
+    const filePath = path.normalize(path.join(GAME_ROOT, decodeURIComponent(pathname)));
+    // Never serve anything outside the game folder.
+    if (filePath !== GAME_ROOT && !filePath.startsWith(GAME_ROOT + path.sep)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    if (!fs.existsSync(filePath)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(filePath).toString(), { headers: request.headers });
+  });
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    minWidth: 640,
+    minHeight: 360,
+    backgroundColor: '#050505',
+    autoHideMenuBar: true,
+    show: false,
+    icon: path.join(GAME_ROOT, 'assets', 'toastflippericon.png'),
+    title: EDITION === 'demo' ? DEMO_NAME : FULL_NAME,
+    webPreferences: {
+      // Controller players never click, and that would keep the game silent.
+      autoplayPolicy: 'no-user-gesture-required',
+      preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: [`--toast-edition=${EDITION}`, ...(IS_PLAYTEST ? ['--toast-playtest'] : []), ...DEV_FLAGS],
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setMenu(null);
+  // Keep "Toast Flipper Demo" in the title bar instead of the page's <title>.
+  win.on('page-title-updated', (event) => event.preventDefault());
+  win.once('ready-to-show', () => win.show());
+
+  // Links to the outside world open in the user's browser, never in the game window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    // MOD MANAGER: the main menu's Mods / Texture Packs buttons open the
+    // mods menu inside the game window.
+    if (url.startsWith('app://game/mods.html')) {
+      showModsMenu(win, url);
+      return { action: 'deny' };
+    }
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    // MOD MANAGER: MOD_MENU_KEY (M) opens and closes the mods menu from
+    // anywhere, also when a mod has changed the main menu (only main.cjs and
+    // the mods menu are protected from mods, see mods.cjs). The key still
+    // reaches the page, so typing an M in a text field works: the menu
+    // script leaves it alone then.
+    if (String(input.key).toLowerCase() === MOD_MENU_KEY.toLowerCase() && !input.control && !input.alt && !input.meta && !input.isAutoRepeat) {
+      showModsMenu(win, undefined, { toggle: true, fromKey: true });
+      return;
+    }
+    if (input.key === 'F11') {
+      win.setFullScreen(!win.isFullScreen());
+      event.preventDefault();
+    } else if ((isDev || MOD_DEVTOOLS) && input.key === 'F12') {
+      win.webContents.toggleDevTools();
+      event.preventDefault();
+    } else if (isDev && input.key === 'F5') {
+      win.webContents.reloadIgnoringCache();
+      event.preventDefault();
+    }
+  });
+
+  // Keeps the Settings button's label right, also after F11 and a reload.
+  const sendFullscreen = () => win.webContents.send('window:fullscreen', win.isFullScreen());
+  win.on('enter-full-screen', sendFullscreen);
+  win.on('leave-full-screen', sendFullscreen);
+  win.webContents.on('did-finish-load', sendFullscreen);
+
+  win.loadURL(GAME_URL);
+  if (isDev) watchForReload(win);
+  return win;
+}
+
+// Dev only: reload the window whenever a file in src/ changes.
+function watchForReload(win) {
+  let timer = null;
+  const watcher = watchForChanges(GAME_ROOT, (filename) => {
+    console.log(`[dev reload] change: ${filename}`);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!win.isDestroyed()) win.webContents.reloadIgnoringCache();
+    }, 150);
+  });
+  win.on('closed', () => watcher.close());
+}
+
+// Save file. Written via a temp file + rename so a crash never leaves half a save.
+function readSaveFile(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeSaveFile(json) {
+  if (typeof json !== 'string' || json.length > 5_000_000) return false;
+  JSON.parse(json); // reject anything that is not valid JSON
+  fs.mkdirSync(path.dirname(SAVE_FILE), { recursive: true });
+  fs.writeFileSync(`${SAVE_FILE}.tmp`, json, 'utf8');
+  fs.renameSync(`${SAVE_FILE}.tmp`, SAVE_FILE);
+  return true;
+}
+
+// MOD MANAGER: mods and texture packs (electron/mods.cjs).
+const modManager = createModManager({
+  appRoot: path.join(__dirname, '..'),
+  gameVersion: MOD_GAME_VERSION || String(PACKAGE.version || ''),
+  loaderVersion: MOD_LOADER_VERSION,
+  loaderUpdateUrl: MOD_LOADER_UPDATE_URL,
+});
+// Turned-on mods whose mod.json says "offline": true (cheat mods): with one of
+// them the game runs without Steam login and without any internet access
+// from the game window, so nothing can reach the online servers. Decided at
+// start: turning such a mod on or off takes effect with the next restart.
+const OFFLINE_BECAUSE = modManager.offlineMods();
+// The Online switch in the mods menu (saved), else MOD_OFFLINE.
+const LOADER_SETTINGS_FILE = path.join(__dirname, '..', '..', '..', '.modloader-settings.json');
+function loaderSettings() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(LOADER_SETTINGS_FILE, 'utf8'));
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  } catch {
+    return {};
+  }
+}
+function offlineChoice() {
+  const saved = loaderSettings().offline;
+  return typeof saved === 'boolean' ? saved : MOD_OFFLINE;
+}
+const OFFLINE_SWITCH = offlineChoice(); // this run
+const OFFLINE = OFFLINE_SWITCH || OFFLINE_BECAUSE.length > 0;
+
+// Puts the mods menu (src/mods.html) over the game, inside the game window:
+// an iframe added to the game page, so it needs nothing from the game's own
+// files (a mod may have changed them). The menu closes itself by posting
+// 'toast-mods-close' to the page (Close button, Esc); the menu key toggles it.
+function modsMenuScript(url, toggle, fromKey) {
+  const id = 'toast-mods-menu';
+  let frame = document.getElementById(id);
+  if (fromKey) {
+    // Typing in a text field (also inside the menu or another frame): no menu.
+    let active = document.activeElement;
+    while (active && active.tagName === 'IFRAME') {
+      try { active = active.contentDocument.activeElement; } catch { break; }
+    }
+    const textInput = active && active.tagName === 'INPUT'
+      && !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'color', 'file', 'image'].includes(active.type);
+    if (active && (active.isContentEditable || textInput || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return 'typing';
+  }
+  if (frame && toggle) {
+    frame.remove();
+    return 'closed';
+  }
+  if (!window.__toastModsMenu) {
+    window.__toastModsMenu = true;
+    window.addEventListener('message', (event) => {
+      if (event.origin === location.origin && event.data === 'toast-mods-close') document.getElementById(id)?.remove();
+    });
+  }
+  if (!frame) {
+    frame = document.createElement('iframe');
+    frame.id = id;
+    frame.title = 'Mods';
+    frame.style.cssText = 'position:fixed; inset:0; width:100vw; height:100vh; border:0; margin:0; padding:0; z-index:2147483647; background:transparent;';
+    document.body.appendChild(frame);
+  }
+  frame.src = url;
+  frame.focus();
+  return 'open';
+}
+
+function showModsMenu(win, url = 'app://game/mods.html?kind=mods', { toggle = false, fromKey = false } = {}) {
+  if (!win || win.isDestroyed()) return;
+  const menuUrl = new URL(url);
+  menuUrl.searchParams.set('embedded', '1');
+  menuUrl.searchParams.set('key', MOD_MENU_KEY);
+  const code = `(${modsMenuScript.toString()})(${JSON.stringify(menuUrl.toString())}, ${toggle ? 'true' : 'false'}, ${fromKey ? 'true' : 'false'})`;
+  win.webContents.executeJavaScript(code).catch((error) => console.warn('[mods] menu:', error.message));
+}
+
+ipcMain.handle('save:read', () => ({
+  own: readSaveFile(SAVE_FILE),
+  demo: EDITION === 'full' ? readSaveFile(path.join(demoSaveDir, 'save.json')) : null,
+}));
+ipcMain.handle('save:write', (_event, json) => writeSaveFile(json));
+ipcMain.on('save:writeSync', (event, json) => {
+  try {
+    event.returnValue = writeSaveFile(json);
+  } catch {
+    event.returnValue = false;
+  }
+});
+
+ipcMain.on('window:toggleFullscreen', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  win?.setFullScreen(!win.isFullScreen());
+});
+
+// Settings → Graphics → Resolution. Fullscreen and maximized windows keep their
+// size (the game scales the picture itself); a normal window takes the chosen
+// size, kept inside the screen's work area.
+ipcMain.handle('window:setSize', (event, width, height) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isFullScreen() || win.isMaximized()) return;
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+  const area = screen.getDisplayMatching(win.getBounds()).workAreaSize;
+  win.setContentSize(
+    Math.round(Math.max(640, Math.min(width, area.width))),
+    Math.round(Math.max(360, Math.min(height, area.height))),
+  );
+  win.center();
+});
+
+// Wishlist button: open the full game's store page in the Steam client, or in
+// the browser when Steam is not available.
+ipcMain.handle('store:open', async (_event, appId) => {
+  const id = /^\d+$/.test(String(appId)) ? String(appId) : '';
+  const webUrl = id
+    ? `https://store.steampowered.com/app/${id}/`
+    : 'https://store.steampowered.com/search/?term=Toast%20Flipper';
+  if (id) {
+    try {
+      await shell.openExternal(`steam://store/${id}`);
+      return;
+    } catch { /* Steam client not installed */ }
+  }
+  await shell.openExternal(webUrl);
+});
+
+// A login ticket for the leaderboard server, as hex; null without Steam.
+ipcMain.handle('steam:getAuthTicket', async () => {
+  if (!steamClient) return null;
+  try {
+    const ticket = await steamClient.auth.getAuthTicketForWebApi(STEAM_TICKET_IDENTITY);
+    setTimeout(() => ticket.cancel(), STEAM_TICKET_LIFETIME_MS);
+    return ticket.getBytes().toString('hex');
+  } catch (error) {
+    console.warn('[steam] no login ticket:', error.message);
+    return null;
+  }
+});
+
+// Grants an achievement; false if it could not be granted.
+async function grantAchievement(id) {
+  if (!steamClient) return false;
+  for (let attempt = 0; attempt < ACHIEVEMENT_ATTEMPTS; attempt++) {
+    try {
+      if (steamClient.achievement.activate(id)) return true;
+    } catch (error) {
+      console.warn(`[steam] could not grant ${id}:`, error.message);
+    }
+    await new Promise((resolve) => setTimeout(resolve, ACHIEVEMENT_RETRY_MS));
+  }
+  return false;
+}
+
+// Steam bridge for the game's own achievement triggers.
+ipcMain.handle('steam:unlockAchievement', async (_event, id) => {
+  if (!ALLOWED_ACHIEVEMENTS.has(id)) return false;
+  return grantAchievement(id);
+});
+
+app.whenReady().then(() => {
+  // MOD MANAGER: offline run (see OFFLINE): the game window may not
+  // reach the internet at all. The game's own files come over app:// and keep
+  // working; links still open in the browser; mod update checks run here in
+  // the main process and are not affected.
+  if (OFFLINE) {
+    session.defaultSession.webRequest.onBeforeRequest(
+      { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+      (_details, callback) => callback({ cancel: true }),
+    );
+  }
+  initSteam();
+  registerGameProtocol();
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => app.quit());

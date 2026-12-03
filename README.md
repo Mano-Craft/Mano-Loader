@@ -105,10 +105,7 @@ mods\Meine Mod\
 
 ### Updates für Mano-Loader
 
-Trage in `electron\main.cjs` bei `MOD_LOADER_UPDATE_URL` die https-Adresse einer `version.json` ein. Das Format ist dasselbe wie bei Mods, die ZIP enthält Mano-Loader.
-
 - Gibt es eine neuere Version, erscheint oben im Menü eine Leiste mit **Update**.
-- **Prüfung vor dem Einspielen:** Die ZIP wird abgelehnt, wenn eine Datei von Mano-Loader fehlt, wenn sie keine Versionsnummer hat oder wenn `main.cjs` oder `mods.cjs` einen Syntaxfehler hat.
 - Die alten Dateien landen in `.modloader-previous` im Spielordner.
 
 ### Einstellungen (oben in `electron\main.cjs`)
@@ -218,10 +215,7 @@ mods\My Mod\
 
 ### Mano-Loader updates
 
-Put the https address of a `version.json` into `MOD_LOADER_UPDATE_URL` in `electron\main.cjs`. The format is the same as for mods, but the zip holds Mano-Loader.
-
 - When a newer version exists, a bar with **Update** shows at the top of the menu.
-- **Checks before installing:** the zip is refused if one of Mano-Loader's files is missing, if it has no version number, or if `main.cjs` or `mods.cjs` has a syntax error.
 - The old files are kept in `.modloader-previous` in the game folder.
 
 ### Settings (top of `electron\main.cjs`)

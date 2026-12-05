@@ -36,12 +36,18 @@ const MOD_GAME_VERSION = '1.0.2';
 const MOD_MENU_KEY = 'M';
 // The mod loader's own version (shown in the mods menu; a loader update zip
 // is recognized by it).
-const MOD_LOADER_VERSION = '1.0.0';
+const MOD_LOADER_VERSION = '1.0.1';
 // Where the mods menu looks for a newer mod loader: the https address of a
-// version.json like a mod's: { "version": "1.3", "download": "https://.../loader.zip",
-// "notes": "..." }. The mods menu shows an update bar only when that names a
-// newer version. '' = no check.
-const MOD_LOADER_UPDATE_URL = '';
+// version.json like a mod's: { "version": "1.3", "gameVersion": "1.0.3",
+// "download": "https://.../loader.zip", "notes": "..." }. The mods menu shows an
+// update bar only when that names a newer version. Is it made for another
+// game version, the bar asks to update the game in Steam first and then copies
+// the new game files from there (MOD_STEAM_FOLDER). '' = no check.
+const MOD_LOADER_UPDATE_URL = 'https://mano-craft.github.io/Mano-Loader/version.json';
+// The game's Steam folder (…\steamapps\common\Toast Flipper), where
+// "Update game & Mano-Loader" copies the new game files from. '' = find it
+// (Steam's library folders). Example: 'E:\\Games\\Steam\\steamapps\\common\\Toast Flipper'
+const MOD_STEAM_FOLDER = '';
 
 // Dev switches only work from source (`npm run dev`): a packaged release
 // ignores --dev, --unlock-all, --local-server and --playtest on its command
@@ -170,6 +176,17 @@ function registerGameProtocol() {
       }
       return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
     }
+    // MOD MANAGER: "Save" in the Dev Level Builder puts the level into the
+    // mod the player picked, or into a new one (Developer Tools posts here).
+    if (pathname === '/__mods/save-story-level' && request.method === 'POST') {
+      let result;
+      try {
+        result = { ok: true, ...modManager.saveStoryLevel(await request.json()) };
+      } catch (error) {
+        result = { ok: false, error: error.message };
+      }
+      return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+    }
     // MOD MANAGER: the mods menu (src/mods.html, shown inside the game
     // window) talks to the mod manager through these routes.
     if (pathname.startsWith('/__mods/')) {
@@ -188,6 +205,12 @@ function registerGameProtocol() {
         // The mod loader itself: updates from MOD_LOADER_UPDATE_URL.
         if (pathname === '/__mods/loader-check') return reply({ ok: true, value: await modManager.checkLoaderUpdate({ force: Boolean(body.force) }) });
         if (pathname === '/__mods/loader-update' && request.method === 'POST') return reply({ ok: true, value: await modManager.updateLoader() });
+        // A loader for a newer game version: new game files from Steam + the loader.
+        if (pathname === '/__mods/game-update' && request.method === 'POST') {
+          const result = await modManager.updateGameAndLoader();
+          if (result.locked.length) finishCopyAfterExit(result.locked);
+          return reply({ ok: true, value: { message: result.message, restarting: result.locked.length > 0 } });
+        }
         // The Online switch: saved now, used from the next start.
         if (pathname === '/__mods/set-offline' && request.method === 'POST') {
           fs.writeFileSync(LOADER_SETTINGS_FILE, JSON.stringify({ ...loaderSettings(), offline: Boolean(body.offline) }, null, 2));
@@ -319,12 +342,42 @@ function writeSaveFile(json) {
   return true;
 }
 
+// MOD MANAGER: game files the running game holds open (the .exe and its
+// DLLs) can't be replaced while it runs. A small batch file waits until the
+// game has closed, copies them and starts the game again.
+function finishCopyAfterExit(locked) {
+  if (process.platform !== 'win32') return;
+  const quote = (value) => `"${String(value).replace(/%/g, '%%')}"`;
+  const helper = path.join(path.dirname(process.execPath), '.modloader-copy.cmd');
+  const lines = [
+    '@echo off',
+    'rem Mano-Loader: copies the game files that were in use, then starts the game again.',
+    ':wait',
+    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul`,
+    'if not errorlevel 1 (',
+    '  timeout /t 1 /nobreak >nul',
+    '  goto wait',
+    ')',
+    ...locked.map(({ from, to }) => `copy /Y ${quote(from)} ${quote(to)} >nul`),
+    `start "" ${quote(process.execPath)}`,
+    'del "%~f0"',
+  ];
+  fs.writeFileSync(helper, `${lines.join('\r\n')}\r\n`, 'utf8');
+  setTimeout(() => {
+    const child = require('node:child_process').spawn('cmd.exe', ['/c', helper], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    app.exit(0);
+  }, 1500);
+}
+
 // MOD MANAGER: mods and texture packs (electron/mods.cjs).
 const modManager = createModManager({
   appRoot: path.join(__dirname, '..'),
   gameVersion: MOD_GAME_VERSION || String(PACKAGE.version || ''),
   loaderVersion: MOD_LOADER_VERSION,
   loaderUpdateUrl: MOD_LOADER_UPDATE_URL,
+  steamFolder: MOD_STEAM_FOLDER,
+  steamAppId: String(PACKAGE.steamAppId || ''),
 });
 // Turned-on mods whose mod.json says "offline": true (cheat mods): with one of
 // them the game runs without Steam login and without any internet access

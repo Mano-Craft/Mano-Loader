@@ -24,6 +24,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const vm = require('node:vm');
+const childProcess = require('node:child_process');
 
 const STATE_FILE = '.toastmod-state.json';
 const INFO_FILE = 'mod.json';
@@ -119,8 +120,11 @@ function iconOf(folder, info) {
 }
 
 // Files directly in the mod folder that belong to the mod itself.
+// Read-me files directly in the mod folder are for players and stay there too.
+const DOC_NAMES = ['readme.md', 'readme.txt', 'liesmich.md', 'liesmich.txt', 'changelog.md', 'changelog.txt', 'kurzbeschreibung.txt', 'license', 'license.md', 'license.txt'];
+
 function ownFiles(info) {
-  return new Set([INFO_FILE, STATE_FILE, ...ICON_NAMES, namedIcon(info)].filter(Boolean).map((name) => name.toLowerCase()));
+  return new Set([INFO_FILE, STATE_FILE, ...ICON_NAMES, ...DOC_NAMES, namedIcon(info)].filter(Boolean).map((name) => name.toLowerCase()));
 }
 
 // Every file in a mod folder as a path relative to it (forward slashes),
@@ -153,7 +157,9 @@ function gameVersionsOf(info) {
 
 // gameVersion: the version of the installed game (electron/main.cjs), shown
 // in the mods menu and compared with each mod's "gameVersion".
-function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loaderUpdateUrl = '' }) {
+// steamFolder: main.cjs MOD_STEAM_FOLDER ('' = find it), steamAppId: the
+// game's Steam app id (package.json), both for "Update game & Mano-Loader".
+function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loaderUpdateUrl = '', steamFolder = '', steamAppId = '' }) {
   const gameRoot = path.resolve(appRoot, '..', '..');
   const protectedKeys = new Set(PROTECTED.map(key));
   const KINDS = {
@@ -517,6 +523,68 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
     return { id, turnedOff };
   }
 
+  // "Save" in the Dev Level Builder (level-editor.js): the story level goes
+  // into a mod the player picks, or into a new mod:
+  //   mods\<mod>\src\story-levels\level-023.json   { name, mod, createdAt, level }
+  // ("Replace story level" in the Level Builder sends the short form: packed.)
+  // A mod can hold many levels. The mod is turned off while the file is
+  // written and turned on afterwards; another mod for the same level is
+  // turned off first (it stays in the list to switch back to).
+  function saveStoryLevel({ index, level, packed, name, mod, newMod }) {
+    const levelIndex = Number(index);
+    if (!Number.isInteger(levelIndex) || levelIndex < 0 || levelIndex > 9998) throw new Error('Invalid story level.');
+    const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+    if (!isObject(level) && !isObject(packed)) throw new Error('Invalid level data.');
+    const levelName = String(name || (isObject(level) ? level.name : packed.n) || 'Custom level').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Custom level';
+    const entry = kindOf('mods');
+    let id;
+    let created = false;
+    if (typeof newMod === 'string') {
+      const modName = newMod.replace(/\s+/g, ' ').trim().slice(0, 60);
+      const safeName = modName.replace(/[<>:"/\\|?*\x00-\x1f]+/g, '').replace(/[. ]+$/, '').replace(/^\.+/, '').trim();
+      if (!safeName) throw new Error('Enter a name for the new mod.');
+      if (fs.existsSync(path.join(entry.dir, safeName))) throw new Error(`A mod named "${safeName}" already exists. Pick it in the list instead.`);
+      id = safeName;
+      fs.mkdirSync(path.join(entry.dir, id), { recursive: true });
+      writeJson(path.join(entry.dir, id, INFO_FILE), {
+        name: modName,
+        version: '1.0.0',
+        ...(gameVersion ? { gameVersion } : {}),
+        description: 'Story levels made with the Dev Level Builder. Turn the mod off for the original levels.',
+        author: 'Dev Level Builder',
+      });
+      created = true;
+    } else {
+      id = String(mod || '');
+    }
+    const folder = folderOf(entry, id);
+    const relative = storyLevelFile(levelIndex);
+    const data = JSON.stringify({ name: levelName, mod: id, createdAt: new Date().toISOString(), ...(isObject(level) ? { level } : { packed }) }, null, 1);
+    if (data.length > 4 * 1024 * 1024) throw new Error('The level is too big.');
+    const wasOn = Boolean(stateOf(folder));
+    if (wasOn) setActive('mods', id, false); // its files back into the mod folder first
+    const file = path.join(folder, ...relative.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, data, 'utf8');
+    fs.renameSync(`${file}.tmp`, file);
+    const turnedOff = [];
+    const owner = activeTargets().get(key(path.resolve(entry.targetRoot, relative)));
+    if (owner && owner !== `mods/${id}`) {
+      const [ownerKind, ownerId] = owner.split('/');
+      setActive(ownerKind, ownerId, false);
+      turnedOff.push(ownerId);
+    }
+    let active = false;
+    let error = '';
+    try {
+      setActive('mods', id, true);
+      active = true;
+    } catch (problem) {
+      error = problem.message;
+    }
+    return { id, name: String(readJson(path.join(folder, INFO_FILE), {}).name || id), created, wasOn, active, turnedOff, error };
+  }
+
   // Names of the turned-on mods and packs whose mod.json says "offline": true.
   function offlineMods() {
     const names = [];
@@ -550,16 +618,34 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
     if (!force && cached && Date.now() - cached.time < UPDATE_CHECK_CACHE_MS && cached.url === url) return cached.result;
     const remote = parseVersionFile(await download(url, MAX_VERSION_FILE_BYTES));
     const current = String(info.version || '');
+    const available = compareVersions(remote.version, current) > 0;
     const result = {
       current,
       latest: remote.version,
-      available: compareVersions(remote.version, current) > 0,
+      available,
       download: remote.download,
       downloadHost: new URL(remote.download).host,
       notes: remote.notes,
+      // version.json "gameVersion": the game version the new version is made
+      // for. Another one than the installed game: no download, the game has
+      // to be updated first.
+      gameVersions: remote.gameVersions,
+      game: gameVersion,
+      needsGameUpdate: available && !fitsGame(remote.gameVersions),
     };
     updateChecks.set(key, { time: Date.now(), url, result });
     return result;
+  }
+
+  // A version made for these game versions fits the installed game. No
+  // version given (an older version.json): unknown, it may be downloaded and
+  // its mod.json decides.
+  function fitsGame(versions) {
+    return !gameVersion || !versions.length || versions.includes(gameVersion);
+  }
+
+  function gameUpdateFirst(name, version, versions) {
+    return new Error(`${name} v${version} needs a new game version, this game is version ${gameVersion}. Update the game first${name === 'Mano-Loader' ? ' (button "Update game & Mano-Loader")' : ', then this mod'}.`);
   }
 
   // Downloads the newest version and puts it in place of the mod's files.
@@ -577,7 +663,12 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
     try {
       const check = await checkUpdate(kind, id, { force: true });
       if (!check.available) return `"${id}" is already up to date (v${check.current || '?'}).`;
+      if (check.needsGameUpdate) throw gameUpdateFirst(`"${id}"`, check.latest, check.gameVersions);
       const files = unpackModZip(await download(check.download, MAX_DOWNLOAD_BYTES));
+      // No game version in version.json: the new mod.json's counts.
+      let newInfo = {};
+      try { newInfo = JSON.parse(files[INFO_FILE].toString('utf8').replace(/^\uFEFF/, '')); } catch { /* no versions */ }
+      if (!fitsGame(gameVersionsOf(newInfo))) throw gameUpdateFirst(`"${id}"`, check.latest, gameVersionsOf(newInfo));
       // Every file has to be allowed before anything is touched.
       for (const relative of Object.keys(files)) {
         if (!relative.includes('/') && ownFiles({}).has(relative.toLowerCase())) continue; // mod.json, icon
@@ -592,6 +683,18 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
       }
       const wasOn = Boolean(stateOf(folder));
       if (wasOn) setActive(kind, id, false);
+      // Story levels saved into this mod from the Dev Level Builder stay,
+      // unless the new version brings a level for the same slot.
+      const levelDir = path.join(folder, 'src', 'story-levels');
+      if (fs.existsSync(levelDir)) {
+        for (const name of fs.readdirSync(levelDir)) {
+          if (!/^level-\d{1,4}\.json$/i.test(name)) continue;
+          const kept = path.join(staging, 'src', 'story-levels', name);
+          if (fs.existsSync(kept)) continue;
+          fs.mkdirSync(path.dirname(kept), { recursive: true });
+          fs.copyFileSync(path.join(levelDir, name), kept);
+        }
+      }
       fs.rmSync(previous, { recursive: true, force: true });
       fs.renameSync(folder, previous);
       try {
@@ -630,13 +733,21 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
     if (!loaderUrl) throw new Error('Mano-Loader has no update link (MOD_LOADER_UPDATE_URL in electron/main.cjs).');
     if (!force && loaderCheck && Date.now() - loaderCheck.time < UPDATE_CHECK_CACHE_MS) return loaderCheck.result;
     const remote = parseVersionFile(await download(loaderUrl, MAX_VERSION_FILE_BYTES));
+    const available = compareVersions(remote.version, loaderVersion) > 0;
+    const needsGameUpdate = available && !fitsGame(remote.gameVersions);
     const result = {
       current: loaderVersion,
       latest: remote.version,
-      available: compareVersions(remote.version, loaderVersion) > 0,
+      available,
       download: remote.download,
       downloadHost: new URL(remote.download).host,
       notes: remote.notes,
+      // version.json "gameVersion": the game version the new loader is made for.
+      gameVersions: remote.gameVersions,
+      game: gameVersion,
+      needsGameUpdate,
+      // Where "Update game & Mano-Loader" copies the new game files from.
+      steam: needsGameUpdate ? steamInfo() : null,
     };
     loaderCheck = { time: Date.now(), result };
     return result;
@@ -679,19 +790,228 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
     return `Mano-Loader v${version} is installed. Restart the game to use it.`;
   }
 
+  async function loaderZipOf(check) {
+    const zip = readLoaderZip(await download(check.download, MAX_DOWNLOAD_BYTES));
+    if (compareVersions(zip.version, check.latest) !== 0) throw new Error(`The download holds v${zip.version}, not v${check.latest}.`);
+    return zip;
+  }
+
   async function updateLoader() {
     const check = await checkLoaderUpdate({ force: true });
     if (!check.available) return `Mano-Loader is up to date (v${loaderVersion}).`;
-    const zip = readLoaderZip(await download(check.download, MAX_DOWNLOAD_BYTES));
-    if (compareVersions(zip.version, check.latest) !== 0) throw new Error(`The download holds v${zip.version}, not v${check.latest}.`);
+    if (check.needsGameUpdate) throw gameUpdateFirst('Mano-Loader', check.latest, check.gameVersions);
+    const zip = await loaderZipOf(check);
     loaderCheck = null;
     return installLoader(zip);
+  }
+
+  // ---- game updates: the copy of the game gets the new game files ----------
+  // A new Mano-Loader made for a newer game version (version.json
+  // "gameVersion"): the player updates Toast Flipper in Steam first, then
+  // "Update game & Mano-Loader" does the rest:
+  //   1. downloads and checks the new Mano-Loader,
+  //   2. checks that Steam really has new game files,
+  //   3. turns every mod and texture pack off (their originals go back),
+  //   4. copies the changed game files from the Steam folder into this copy
+  //      (mods, texture packs and Mano-Loader's own files stay),
+  //   5. installs the new Mano-Loader,
+  //   6. turns the mods and packs that were on back on, if they are made for
+  //      the new game version (or name none).
+  // Files the running game holds open (the .exe and its DLLs) can't be
+  // replaced now: they come back in `locked`, and main.cjs copies them after
+  // the game has closed, then starts it again.
+
+  function steamInfo() {
+    try {
+      const folder = findSteamGame();
+      if (!folder) return { found: false };
+      return {
+        found: true,
+        folder,
+        sameFolder: key(path.resolve(folder)) === key(path.resolve(gameRoot)),
+        version: String(readJson(path.join(folder, 'resources', 'app', 'package.json'), {}).version || ''),
+      };
+    } catch {
+      return { found: false };
+    }
+  }
+
+  function isGameFolder(folder) {
+    return Boolean(folder) && fs.existsSync(path.join(folder, 'resources', 'app', 'package.json'));
+  }
+
+  // MOD_STEAM_FOLDER, else Steam's library folders (Windows registry →
+  // steamapps\libraryfolders.vdf → the game's appmanifest), else the usual places.
+  function findSteamGame() {
+    if (steamFolder) return isGameFolder(steamFolder) ? path.resolve(steamFolder) : '';
+    const steamRoots = [];
+    if (process.platform === 'win32') {
+      for (const hive of ['HKCU\\Software\\Valve\\Steam', 'HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam']) {
+        try {
+          const out = childProcess.execFileSync('reg', ['query', hive], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+          const match = /\s(?:SteamPath|InstallPath)\s+REG_SZ\s+(.+)/i.exec(out);
+          if (match) steamRoots.push(match[1].trim().replace(/\//g, '\\'));
+        } catch { /* not there */ }
+      }
+      steamRoots.push('C:\\Program Files (x86)\\Steam', 'C:\\Program Files\\Steam');
+    }
+    const libraries = [];
+    for (const root of steamRoots) {
+      libraries.push(root);
+      let vdf = '';
+      try { vdf = fs.readFileSync(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8'); } catch { continue; }
+      for (const match of vdf.matchAll(/"path"\s+"([^"]+)"/g)) libraries.push(match[1].replace(/\\\\/g, '\\'));
+    }
+    if (process.platform === 'win32') {
+      for (const drive of 'CDEFGHIJKLMNOPQRSTUVWXYZ') libraries.push(`${drive}:\\SteamLibrary`);
+    }
+    const seen = new Set();
+    for (const library of libraries) {
+      if (seen.has(key(library))) continue;
+      seen.add(key(library));
+      const names = [];
+      if (steamAppId) {
+        try {
+          const manifest = fs.readFileSync(path.join(library, 'steamapps', `appmanifest_${steamAppId}.acf`), 'utf8');
+          const match = /"installdir"\s+"([^"]+)"/.exec(manifest);
+          if (match) names.push(match[1]);
+        } catch { /* not in this library */ }
+      }
+      names.push(STEAM_GAME_FOLDER_NAME);
+      for (const name of names) {
+        const folder = path.join(library, 'steamapps', 'common', name);
+        if (isGameFolder(folder)) return path.resolve(folder);
+      }
+    }
+    return '';
+  }
+
+  // The game's own version of a file in resources\app: while a mod holds it,
+  // the original waits in the mod's folder.
+  function originalFile(appRelative) {
+    const target = path.resolve(appRoot, appRelative);
+    const owner = activeTargets().get(key(target));
+    if (!owner) return target;
+    const [ownerKind, ownerId] = owner.split('/');
+    const entry = KINDS[ownerKind];
+    return path.join(entry.dir, ownerId, path.relative(entry.targetRoot, target));
+  }
+
+  function sameFile(a, b) {
+    try {
+      const statA = fs.statSync(a);
+      const statB = fs.statSync(b);
+      if (statA.size !== statB.size) return false;
+      return fs.readFileSync(a).equals(fs.readFileSync(b));
+    } catch {
+      return false;
+    }
+  }
+
+  // Every file of the Steam game, relative to its folder, without
+  // Mano-Loader's files and without mods / texture packs found there.
+  function gameFiles(root) {
+    const skipTop = new Set(['mods', 'texturepacks']);
+    const skip = new Set(LOADER_FILES.map((relative) => key(`resources/app/${relative}`)));
+    const out = [];
+    const walk = (dir, relative) => {
+      for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const rel = relative ? `${relative}/${dirent.name}` : dirent.name;
+        if (!relative && (skipTop.has(dirent.name.toLowerCase()) || dirent.name.startsWith('.modloader'))) continue;
+        if (dirent.isSymbolicLink()) continue;
+        if (dirent.isDirectory()) walk(path.join(dir, dirent.name), rel);
+        else if (dirent.isFile() && !skip.has(key(rel))) out.push(rel);
+      }
+    };
+    walk(root, '');
+    return out;
+  }
+
+  async function updateGameAndLoader() {
+    const check = await checkLoaderUpdate({ force: true });
+    if (!check.available) return { message: `Mano-Loader is up to date (v${loaderVersion}).`, locked: [] };
+    if (!check.needsGameUpdate) return { message: await updateLoader(), locked: [] };
+    const steam = steamInfo();
+    if (!steam.found) throw new Error('Toast Flipper was not found in Steam. Set MOD_STEAM_FOLDER in electron/main.cjs to the game\'s Steam folder.');
+    if (steam.sameFolder) throw new Error('Mano-Loader runs in the Steam folder of the game itself. Update the game in Steam, then install Mano-Loader again from https://github.com/Mano-Craft/Mano-Loader.');
+    // 1. the new loader, checked before anything is changed
+    const zip = await loaderZipOf(check);
+    const newGameVersion = gameVersionOf(zip.files['electron/main.cjs'].toString('utf8')) || check.gameVersions[check.gameVersions.length - 1] || '';
+    // 2. Steam has to have new game files
+    const steamApp = path.join(steam.folder, 'resources', 'app');
+    if (sameFile(path.join(steamApp, 'src', 'game.js'), originalFile('src/game.js'))
+      && sameFile(path.join(steamApp, 'package.json'), path.join(appRoot, 'package.json'))) {
+      throw new Error(`Steam still has the same game files as this copy. Update Toast Flipper in Steam first, then try again.`);
+    }
+    // 3. everything off, top of the list last
+    const wasOn = [];
+    for (const kind of Object.keys(KINDS)) {
+      const entry = KINDS[kind];
+      const on = new Set(activeIds(entry));
+      for (const id of orderedIds(entry).filter((each) => on.has(each))) wasOn.push({ kind, id });
+    }
+    const turnedOff = [];
+    try {
+      for (const { kind, id } of [...wasOn].reverse()) {
+        if (!stateOf(path.join(KINDS[kind].dir, id))) continue; // already off with its share group
+        setActive(kind, id, false);
+        turnedOff.push({ kind, id });
+      }
+    } catch (error) {
+      for (const { kind, id } of turnedOff.reverse()) { try { setActive(kind, id, true); } catch { /* stays off */ } }
+      throw new Error(`The mods could not all be turned off, nothing was changed: ${error.message}`);
+    }
+    // 4. the changed game files
+    let copied = 0;
+    const locked = [];
+    for (const relative of gameFiles(steam.folder)) {
+      const from = path.join(steam.folder, ...relative.split('/'));
+      const to = path.join(gameRoot, ...relative.split('/'));
+      if (sameFile(from, to)) continue;
+      try {
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(from, to);
+        copied++;
+      } catch (error) {
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) locked.push({ from, to });
+        else throw new Error(`Copying ${relative} failed: ${error.message}. The mods are off; turn them on again after fixing this.`);
+      }
+    }
+    // 5. the new loader
+    installLoader(zip);
+    loaderCheck = null;
+    updateChecks.clear();
+    // 6. mods and packs that fit the new game version back on
+    const backOn = [];
+    const keptOff = [];
+    for (const { kind, id } of wasOn) {
+      const folder = path.join(KINDS[kind].dir, id);
+      const info = readJson(path.join(folder, INFO_FILE), {});
+      const name = String(info.name || id);
+      const versions = gameVersionsOf(info);
+      if (versions.length && newGameVersion && !versions.includes(newGameVersion)) {
+        keptOff.push(name);
+        continue;
+      }
+      try {
+        if (!stateOf(folder)) setActive(kind, id, true);
+        backOn.push(name);
+      } catch {
+        keptOff.push(name);
+      }
+    }
+    const lines = [`Game files updated from Steam (${copied + locked.length} changed) and Mano-Loader v${zip.version} installed.`];
+    if (backOn.length) lines.push(`On again: ${backOn.join(', ')}.`);
+    if (keptOff.length) lines.push(`Off, made for another game version: ${keptOff.join(', ')}. Turn them on when they have an update.`);
+    lines.push(locked.length ? 'The game closes now, copies the last files and starts again.' : 'Restart the game to play the new version.');
+    return { message: lines.join(' '), locked, gameVersion: newGameVersion };
   }
 
   return {
     loaderInfo,
     checkLoaderUpdate,
     updateLoader,
+    updateGameAndLoader,
     list,
     offlineMods,
     checkUpdate,
@@ -699,6 +1019,7 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
     setActive,
     folder: (kind) => kindOf(kind).dir,
     createStoryLevelMod,
+    saveStoryLevel,
     storyLevelsModule: () => storyLevelsModule(appRoot),
     setOrder,
     injectModScripts: (html) => injectModScripts(appRoot, html, scriptRanks()),
@@ -707,8 +1028,12 @@ function createModManager({ appRoot, gameVersion = '', loaderVersion = '', loade
 
 // ---- updates: helpers -------------------------------------------------------
 // mod.json   "updateUrl": "https://example.com/my-mod/version.json"
-// version.json  { "version": "1.3.0", "download": "https://example.com/my-mod/my-mod-1.3.0.zip",
+// version.json  { "version": "1.3.0", "gameVersion": "1.0.2",
+//                 "download": "https://example.com/my-mod/my-mod-1.3.0.zip",
 //                 "notes": "What changed (optional)" }
+// "gameVersion" (a version or a list): the game versions the new version is
+// made for. An update for another game version than the installed one is not
+// downloaded; the menu asks to update the game first.
 // The zip holds the mod folder's files: mod.json at its top, or inside one
 // folder (also "mods/<Mod name>/..."); the shallowest mod.json marks the mod.
 const UPDATE_TIMEOUT_MS = 20000;
@@ -786,7 +1111,13 @@ function parseVersionFile(buffer) {
   if (!version) throw new Error('The version file has no "version".');
   const downloadUrl = httpsUrl(data.download || data.url);
   if (!downloadUrl) throw new Error('The version file has no https "download" link.');
-  return { version, download: downloadUrl, notes: typeof data.notes === 'string' ? data.notes.slice(0, 500) : '' };
+  return {
+    version,
+    download: downloadUrl,
+    notes: typeof data.notes === 'string' ? data.notes.slice(0, 500) : '',
+    // "gameVersion": "1.0.3" or ["1.0.2", "1.0.3"]: the game versions it is made for
+    gameVersions: gameVersionsOf(data),
+  };
 }
 
 // A small zip reader (stored and deflated entries, as Windows, 7-Zip and
@@ -861,6 +1192,12 @@ function unpackZip(buffer, rootOf) {
 // the zip are ignored.
 const LOADER_FILES = ['electron/main.cjs', 'electron/mods.cjs', 'src/mods.html', 'src/mods-ui.js'];
 const LOADER_BACKUP = '.modloader-previous'; // in the game folder: the files before the last update
+const STEAM_GAME_FOLDER_NAME = 'Toast Flipper'; // steamapps\common\<this> when no appmanifest names it
+
+function gameVersionOf(source) {
+  const match = /const MOD_GAME_VERSION = ['"]([^'"]*)['"]/.exec(source);
+  return match ? match[1] : '';
+}
 
 function loaderVersionOf(source) {
   const match = /const MOD_LOADER_VERSION = ['"]([^'"]+)['"]/.exec(source);
@@ -940,8 +1277,11 @@ function storyLevelsModule(appRoot) {
     const match = /^level-(\d{1,4})\.json$/i.exec(file);
     if (!match) continue;
     const data = readJson(path.join(dir, file), null);
-    if (!data || !data.packed || typeof data.packed !== 'object') continue;
-    levels[Number(match[1]) - 1] = { packed: data.packed, name: String(data.name || ''), mod: String(data.mod || '') };
+    if (!data || typeof data !== 'object') continue;
+    const base = { name: String(data.name || ''), mod: String(data.mod || '') };
+    // "level": a whole level from the Dev Level Builder; "packed": the Level Builder's short form
+    if (data.level && typeof data.level === 'object' && !Array.isArray(data.level)) levels[Number(match[1]) - 1] = { ...base, level: data.level };
+    else if (data.packed && typeof data.packed === 'object') levels[Number(match[1]) - 1] = { ...base, packed: data.packed };
   }
   return `// Generated by electron/mods.cjs from src/story-levels/level-NNN.json.\nexport const STORY_LEVEL_MODS = ${JSON.stringify(levels)};\n`;
 }

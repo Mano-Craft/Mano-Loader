@@ -1,1 +1,6 @@
-{ "version": "1.0.0", "download": "https://github.com/Mano-Craft/Mano-Loader/releases/download/1.0.0/mano-loader-1.0.0.zip" }
+{
+  "version": "1.0.1",
+  "gameVersion": "1.0.2",
+  "download": "https://github.com/Mano-Craft/Mano-Loader/releases/download/1.0.1/mano-loader-1.0.1.zip",
+  "notes": "Spielversion in version.json, Spiel-Update über Steam, Mod-Updates nur für die passende Spielversion / Game version in version.json, game update from Steam, mod updates only for the matching game version"
+}

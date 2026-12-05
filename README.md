@@ -1,4 +1,4 @@
-# Mano-Loader 1.0.0
+# Mano-Loader 1.0.1
 
 Ein Mod-Loader für Toast Flipper · A mod loader for Toast Flipper
 
@@ -20,8 +20,8 @@ Mano-Loader fügt Toast Flipper ein Mods-Menü hinzu. Damit schaltest du Mods un
   - Mod-Skripte laden von oben nach unten.
   - Ändern zwei Texture Packs dieselbe Datei, gewinnt das obere.
   - Zwei Mods dürfen nicht dieselbe Datei ändern. Ausnahme sind Übersetzungsdateien, dort gewinnt die obere Mod.
-- **Updates für Mods:** über einen Link in der `mod.json` der Mod.
-- **Updates für Mano-Loader:** Eine Leiste erscheint nur, wenn ein Update bereitsteht.
+- **Updates für Mods:** über einen Link in der `mod.json` der Mod. Heruntergeladen wird nur, wenn das Update zur installierten Spielversion passt.
+- **Updates für Mano-Loader:** Eine Leiste erscheint nur, wenn ein Update bereitsteht. Braucht das Update eine neue Spielversion, führt **Update game & Mano-Loader** durch das Spiel-Update und kopiert die neuen Spieldateien aus Steam.
 - **Online-Schalter:** schaltet Steam-Anmeldung und Online-Server an oder aus. Standard ist **aus**.
 - **Eigener Spielstand:** Die Kopie benutzt einen eigenen Spielstand-Ordner (`Toast Flipper Mod`). Dein normaler Spielstand und Steam Cloud bleiben unberührt.
 - **Schutz:** Die Dateien von Mano-Loader selbst können von keiner Mod ersetzt werden.
@@ -94,10 +94,12 @@ mods\Meine Mod\
 `updateUrl` zeigt auf eine `version.json`:
 
 ```json
-{ "version": "1.1", "download": "https://example.com/meine-mod/meine-mod-1.1.zip", "notes": "Was neu ist" }
+{ "version": "1.1", "gameVersion": "1.0.2", "download": "https://example.com/meine-mod/meine-mod-1.1.zip", "notes": "Was neu ist" }
 ```
 
 - Ist `version` höher als die eingebaute Version, zeigt das Menü **Update available** und einen **Update**-Button.
+- `gameVersion` ist die Spielversion, für die das Update gemacht ist (ein Text oder eine Liste wie `["1.0.2", "1.0.3"]`). **Das Update wird nur heruntergeladen, wenn die installierte Spielversion dabei ist.** Sonst zeigt das Menü „Update v… needs a new game version … Update the game first.“, und es gibt keinen **Update**-Button. Dann zuerst das Spiel aktualisieren.
+- Fehlt `gameVersion` in der `version.json`, entscheidet die `gameVersion` in der `mod.json` der heruntergeladenen ZIP. Passt sie nicht, wird die Mod nicht verändert.
 - Der Text aus `notes` erscheint, wenn du die Maus über diese Zeile hältst.
 - Die ZIP enthält den Inhalt des Mod-Ordners, mit der `mod.json` ganz oben oder in einem Unterordner.
 - Eine eingeschaltete Mod wird beim Update aus- und wieder eingeschaltet. Danach ist ein Neustart nötig.
@@ -105,9 +107,16 @@ mods\Meine Mod\
 
 ### Updates für Mano-Loader
 
-Trage in `electron\main.cjs` bei `MOD_LOADER_UPDATE_URL` die https-Adresse einer `version.json` ein. Das Format ist dasselbe wie bei Mods, die ZIP enthält Mano-Loader.
+Mano-Loader sucht automatisch unter `https://mano-craft.github.io/Mano-Loader/version.json` nach Updates (Einstellung `MOD_LOADER_UPDATE_URL` in `electron\main.cjs`). Das Format ist dasselbe wie bei Mods, die ZIP enthält Mano-Loader.
 
 - Gibt es eine neuere Version, erscheint oben im Menü eine Leiste mit **Update**.
+- In der `version.json` steht mit `gameVersion` die Spielversion, für die diese Mano-Loader-Version gemacht ist, z. B. `{ "version": "1.0.1", "gameVersion": "1.0.2", "download": "…" }`.
+- **Neue Spielversion:** Ist Mano-Loader für eine andere Spielversion gemacht als die installierte, erscheint statt **Update** der Knopf **Update game & Mano-Loader** mit einer Anleitung:
+  1. Spiel schließen und Toast Flipper in Steam aktualisieren.
+  2. Die Kopie wieder starten und **Update game & Mano-Loader** klicken. Alle Mods und Packs werden ausgeschaltet, die geänderten Spieldateien werden aus dem Steam-Ordner in die Kopie kopiert, und die neue Mano-Loader-Version wird installiert. Danach werden die Mods wieder eingeschaltet, die für die neue Spielversion gemacht sind (oder keine `gameVersion` haben). Die anderen bleiben aus, bis es ein Update für sie gibt.
+  3. Das Spiel schließt sich, kopiert die letzten Dateien (z. B. die `.exe`, die während des Spiels gesperrt ist) und startet neu.
+- Hat Steam das Spiel noch nicht aktualisiert, wird nichts verändert, und es kommt ein Hinweis.
+- Den Steam-Ordner sucht Mano-Loader selbst (Steam-Bibliotheken). Findet er ihn nicht, trage ihn bei `MOD_STEAM_FOLDER` ein.
 - **Prüfung vor dem Einspielen:** Die ZIP wird abgelehnt, wenn eine Datei von Mano-Loader fehlt, wenn sie keine Versionsnummer hat oder wenn `main.cjs` oder `mods.cjs` einen Syntaxfehler hat.
 - Die alten Dateien landen in `.modloader-previous` im Spielordner.
 
@@ -121,7 +130,8 @@ Trage in `electron\main.cjs` bei `MOD_LOADER_UPDATE_URL` die https-Adresse einer
 | `MOD_DEVTOOLS` | `true` | F12 öffnet die Entwicklerkonsole |
 | `MOD_GAME_VERSION` | `'1.0.2'` | Spielversion, die das Menü anzeigt und mit `gameVersion` vergleicht |
 | `MOD_MENU_KEY` | `'M'` | Taste für das Mods-Menü |
-| `MOD_LOADER_UPDATE_URL` | `''` | Update-Link für den Loader (leer = keine Prüfung) |
+| `MOD_LOADER_UPDATE_URL` | `https://mano-craft.github.io/Mano-Loader/version.json` | Update-Link für Mano-Loader (leer = keine Prüfung) |
+| `MOD_STEAM_FOLDER` | `''` | Steam-Ordner des Spiels, aus dem **Update game & Mano-Loader** kopiert (leer = selbst suchen), z. B. `'E:\\Games\\Steam\\steamapps\\common\\Toast Flipper'` |
 
 Den Online-Schalter im Menü speichert der Loader in `.modloader-settings.json` im Spielordner.
 
@@ -145,8 +155,8 @@ Mano-Loader adds a mods menu to Toast Flipper. With it you turn mods and texture
   - Mod scripts load from top to bottom.
   - If two texture packs change the same file, the higher one wins.
   - Two mods may not change the same file. Translation files are the exception: there the higher mod wins.
-- **Mod updates:** through a link in the mod's `mod.json`.
-- **Mano-Loader updates:** a bar shows up only when an update is available.
+- **Mod updates:** through a link in the mod's `mod.json`. They are only downloaded if the update fits the installed game version.
+- **Mano-Loader updates:** a bar shows up only when an update is available. If the update needs a new game version, **Update game & Mano-Loader** guides you through the game update and copies the new game files from Steam.
 - **Online switch:** turns the Steam login and the online servers on or off. The default is **off**.
 - **Separate save:** the copy uses its own save folder (`Toast Flipper Mod`). Your normal save and Steam Cloud are not touched.
 - **Protection:** no mod can replace Mano-Loader's own files.
@@ -207,10 +217,12 @@ mods\My Mod\
 `updateUrl` points to a `version.json`:
 
 ```json
-{ "version": "1.1", "download": "https://example.com/my-mod/my-mod-1.1.zip", "notes": "What's new" }
+{ "version": "1.1", "gameVersion": "1.0.2", "download": "https://example.com/my-mod/my-mod-1.1.zip", "notes": "What's new" }
 ```
 
 - If `version` is higher than the installed version, the menu shows **Update available** and an **Update** button.
+- `gameVersion` is the game version the update is made for (a text or a list like `["1.0.2", "1.0.3"]`). **The update is only downloaded if the installed game version is in it.** Otherwise the menu shows "Update v… needs a new game version … Update the game first." and there is no **Update** button. Update the game first.
+- If `version.json` has no `gameVersion`, the `gameVersion` in the `mod.json` of the downloaded zip decides. If it doesn't match, the mod is not changed.
 - The `notes` text shows when you hold the mouse over that line.
 - The zip holds the mod folder's contents, with `mod.json` at the top or inside one folder.
 - A mod that is on is turned off and on again during the update. A restart is needed afterwards.
@@ -218,9 +230,16 @@ mods\My Mod\
 
 ### Mano-Loader updates
 
-Put the https address of a `version.json` into `MOD_LOADER_UPDATE_URL` in `electron\main.cjs`. The format is the same as for mods, but the zip holds Mano-Loader.
+Mano-Loader looks for updates at `https://mano-craft.github.io/Mano-Loader/version.json` by itself (setting `MOD_LOADER_UPDATE_URL` in `electron\main.cjs`). The format is the same as for mods, but the zip holds Mano-Loader.
 
 - When a newer version exists, a bar with **Update** shows at the top of the menu.
+- `gameVersion` in `version.json` is the game version this Mano-Loader version is made for, e.g. `{ "version": "1.0.1", "gameVersion": "1.0.2", "download": "…" }`.
+- **New game version:** if Mano-Loader is made for another game version than the installed one, the bar shows the button **Update game & Mano-Loader** with instructions instead of **Update**:
+  1. Close the game and update Toast Flipper in Steam.
+  2. Start the copy again and click **Update game & Mano-Loader**. All mods and packs are turned off, the changed game files are copied from the Steam folder into the copy, and the new Mano-Loader version is installed. Then the mods made for the new game version (or without `gameVersion`) are turned on again. The others stay off until they have an update.
+  3. The game closes, copies the last files (e.g. the `.exe`, which is locked while the game runs) and starts again.
+- If Steam hasn't updated the game yet, nothing is changed and a hint shows.
+- Mano-Loader finds the Steam folder by itself (Steam libraries). If it can't, enter it in `MOD_STEAM_FOLDER`.
 - **Checks before installing:** the zip is refused if one of Mano-Loader's files is missing, if it has no version number, or if `main.cjs` or `mods.cjs` has a syntax error.
 - The old files are kept in `.modloader-previous` in the game folder.
 
@@ -234,7 +253,8 @@ Put the https address of a `version.json` into `MOD_LOADER_UPDATE_URL` in `elect
 | `MOD_DEVTOOLS` | `true` | F12 opens the developer console |
 | `MOD_GAME_VERSION` | `'1.0.2'` | Game version the menu shows and compares with `gameVersion` |
 | `MOD_MENU_KEY` | `'M'` | Key for the mods menu |
-| `MOD_LOADER_UPDATE_URL` | `''` | Update link for the loader (empty = no check) |
+| `MOD_LOADER_UPDATE_URL` | `https://mano-craft.github.io/Mano-Loader/version.json` | Update link for Mano-Loader (empty = no check) |
+| `MOD_STEAM_FOLDER` | `''` | The game's Steam folder that **Update game & Mano-Loader** copies from (empty = find it), e.g. `'E:\\Games\\Steam\\steamapps\\common\\Toast Flipper'` |
 
 The loader saves the menu's Online switch in `.modloader-settings.json` in the game folder.
 

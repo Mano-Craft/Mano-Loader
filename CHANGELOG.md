@@ -6,92 +6,42 @@
 
 ## Deutsch
 
-### 1.0.0 – 2. Dezember 2026
+### 1.0.1 – 5. Dezember 2026
 
-Erste Veröffentlichung. Für Toast Flipper **1.0.2**.
+Für Toast Flipper **1.0.2**.
 
-#### Mods-Menü
-- Mods-Menü direkt im Spiel, öffnen mit **M**, schließen mit **M** oder **Esc**. Die Taste lässt sich ändern.
-- Je ein eigener Tab für **Mods** und **Texture Packs**.
-- Jede Mod zeigt Icon, Name, Version, Autor, Beschreibung und ihre Dateien.
-- Ein Hinweis erscheint, wenn eine Mod für eine andere Spielversion gemacht ist.
-- **Open folder** öffnet den Mods- bzw. Texture-Packs-Ordner. Die Ordner werden beim ersten Öffnen automatisch angelegt.
-- **Restart game** erscheint, sobald eine Änderung einen Neustart braucht.
+#### Spielversion in der version.json
+- Die `version.json` von Mano-Loader und von Mods kann jetzt mit `gameVersion` angeben, für welche Spielversion das Update gemacht ist (ein Text oder eine Liste).
 
-#### Mods und Texture Packs
-- Mods mit einem Klick an- und ausschalten. Die Dateien der Mod werden gegen die Spieldateien getauscht, beim Ausschalten kommen die Originale zurück.
-- Der Fortschritt beim Tauschen wird nach jeder Datei gespeichert. Auch nach einem Absturz lässt sich eine Mod deshalb wieder sauber ausschalten.
-- Schlägt das Einschalten fehl, wird alles automatisch rückgängig gemacht.
-- **Mod-Skripte:** Dateien in `src\mod-scripts\` werden zusätzlich ins Spiel geladen, ohne eine Spieldatei zu ersetzen. So laufen viele Mods nebeneinander.
-- **Story-Level-Mods:** Mods können einzelne Story-Level ersetzen (zum Beispiel aus dem Level Builder).
-- **`mod.json`** mit Name, Version, Autor, Beschreibung, Spielversion, Icon, Update-Link und Offline-Angabe.
+#### Mano-Loader-Update mit Spiel-Update
+- Ist eine neue Mano-Loader-Version für eine andere Spielversion gemacht, erscheint statt **Update** der Knopf **Update game & Mano-Loader** mit einer Anleitung: zuerst Toast Flipper in Steam aktualisieren, dann die Kopie starten und den Knopf klicken.
+- Der Knopf schaltet alle Mods und Packs aus, kopiert die geänderten Spieldateien aus dem Steam-Ordner in die Kopie und installiert die neue Mano-Loader-Version.
+- Danach werden die Mods wieder eingeschaltet, die zur neuen Spielversion passen. Die anderen bleiben aus, bis es ein Update für sie gibt.
+- Dateien, die das laufende Spiel sperrt (z. B. die `.exe`), werden kopiert, sobald sich das Spiel schließt. Danach startet es von selbst neu.
+- Hat Steam das Spiel noch nicht aktualisiert, wird nichts verändert, und es kommt ein Hinweis.
+- Neue Einstellung `MOD_STEAM_FOLDER` für den Steam-Ordner des Spiels. Leer lassen, dann sucht Mano-Loader ihn selbst.
 
-#### Reihenfolge
-- **Reorder:** Mods und Texture Packs am ☰-Griff ziehen. Die Karte folgt der Maus, die anderen rutschen zur Seite.
-- Mod-Skripte laden von oben nach unten.
-- **Texture Packs** dürfen dieselben Dateien ändern, das obere gewinnt.
-- **Mods** dürfen nicht dieselbe Datei ändern. Ausnahme sind Übersetzungsdateien, dort gewinnt die obere Mod.
-- Nach dem Umsortieren werden betroffene Mods und Packs automatisch in der neuen Reihenfolge eingesetzt.
-
-#### Updates
-- **Mod-Updates** über `updateUrl` in der `mod.json`. Das Menü zeigt „Update available“ und einen **Update**-Button.
-- **Mano-Loader-Updates** von `mano-craft.github.io/Mano-Loader`. Eine Update-Leiste erscheint nur, wenn ein Update bereitsteht.
-- Vor dem Einspielen eines Mano-Loader-Updates wird die ZIP geprüft (Dateien vollständig, Versionsnummer, kein Syntaxfehler). Die alten Dateien werden gesichert.
-- Nur https-Adressen werden akzeptiert.
-
-#### Online und Spielstand
-- **Online-Schalter** im Menü für Steam-Anmeldung und Online-Server. Standard ist **aus**, die Wahl wird gespeichert.
-- Mods mit `"offline": true` halten das Spiel offline, solange sie an sind.
-- Eigener Spielstand-Ordner (`Toast Flipper Mod`). Der normale Spielstand und Steam Cloud bleiben unberührt.
-- **F12** öffnet die Entwicklerkonsole.
-
-#### Sicherheit
-- Die Dateien von Mano-Loader selbst können von keiner Mod ersetzt werden.
-- Pfade außerhalb des Spielordners werden abgelehnt.
+#### Mod-Updates
+- Mod-Updates werden nur noch heruntergeladen, wenn sie zur installierten Spielversion passen. Sonst zeigt das Menü, dass zuerst das Spiel aktualisiert werden muss.
 
 ---
 
 ## English
 
-### 1.0.0 – December 2, 2026
+### 1.0.1 – December 5, 2026
 
-First release. For Toast Flipper **1.0.2**.
+For Toast Flipper **1.0.2**.
 
-#### Mods menu
-- Mods menu right inside the game: open it with **M**, close it with **M** or **Esc**. The key can be changed.
-- One tab each for **Mods** and **Texture Packs**.
-- Every mod shows its icon, name, version, author, description and files.
-- A hint shows when a mod was made for another game version.
-- **Open folder** opens the mods or texture packs folder. The folders are created automatically the first time.
-- **Restart game** shows as soon as a change needs a restart.
+#### Game version in version.json
+- The `version.json` of Mano-Loader and of mods can now say with `gameVersion` which game version the update is made for (a text or a list).
 
-#### Mods and texture packs
-- Turn mods on and off with one click. The mod's files are swapped with the game's files; turning it off puts the originals back.
-- The swapping progress is saved after every file, so a mod can still be turned off cleanly even after a crash.
-- If turning a mod on fails, everything is undone automatically.
-- **Mod scripts:** files in `src\mod-scripts\` are loaded into the game in addition to the game's own scripts, without replacing a game file. This way many mods run side by side.
-- **Story level mods:** mods can replace single story levels (for example from the Level Builder).
-- **`mod.json`** with name, version, author, description, game version, icon, update link and offline flag.
+#### Mano-Loader update with game update
+- If a new Mano-Loader version is made for another game version, the bar shows the button **Update game & Mano-Loader** with instructions instead of **Update**: first update Toast Flipper in Steam, then start the copy and click the button.
+- The button turns all mods and packs off, copies the changed game files from the Steam folder into the copy and installs the new Mano-Loader version.
+- Then the mods that fit the new game version are turned on again. The others stay off until they have an update.
+- Files the running game locks (e.g. the `.exe`) are copied as soon as the game closes. Then it starts again by itself.
+- If Steam hasn't updated the game yet, nothing is changed and a hint shows.
+- New setting `MOD_STEAM_FOLDER` for the game's Steam folder. Leave it empty and Mano-Loader finds it by itself.
 
-#### Order
-- **Reorder:** drag mods and texture packs by their ☰ handle. The card follows the mouse while the others slide aside.
-- Mod scripts load from top to bottom.
-- **Texture packs** may change the same files; the higher one wins.
-- **Mods** may not change the same file. Translation files are the exception: there the higher mod wins.
-- After reordering, the affected mods and packs are put in again in the new order automatically.
-
-#### Updates
-- **Mod updates** through `updateUrl` in `mod.json`. The menu shows "Update available" and an **Update** button.
-- **Mano-Loader updates** from `mano-craft.github.io/Mano-Loader`. An update bar shows up only when an update is available.
-- Before a Mano-Loader update is installed, the zip is checked (all files there, a version number, no syntax error). The old files are kept as a backup.
-- Only https addresses are accepted.
-
-#### Online and save
-- **Online switch** in the menu for the Steam login and the online servers. The default is **off**; the choice is saved.
-- Mods with `"offline": true` keep the game offline while they are on.
-- Separate save folder (`Toast Flipper Mod`). The normal save and Steam Cloud are not touched.
-- **F12** opens the developer console.
-
-#### Safety
-- No mod can replace Mano-Loader's own files.
-- Paths outside the game folder are refused.
+#### Mod updates
+- Mod updates are only downloaded if they fit the installed game version. Otherwise the menu says to update the game first.

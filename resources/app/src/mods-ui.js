@@ -35,6 +35,7 @@ const host = {
   restart: () => request('__mods/restart', {}),
   loaderCheck: (force) => request('__mods/loader-check', { force }),
   loaderUpdate: () => request('__mods/loader-update', {}),
+  gameUpdate: () => request('__mods/game-update', {}),
   setOffline: (offline) => request('__mods/set-offline', { offline }),
 };
 const embedded = window.parent !== window;
@@ -75,7 +76,7 @@ const INFO = {
       'Icon: icon.png in the folder (optional).',
       'mod.json: "version" is the mod\'s version, "gameVersion" the game version it was made for.',
       'Order: press "Reorder", then drag a mod by its ≡ handle; mod scripts load from top to bottom.',
-      'Updates: "updateUrl" in mod.json points to a version.json with "version" and "download" (a .zip).',
+      'Updates: "updateUrl" in mod.json points to a version.json with "version", "gameVersion" and "download" (a .zip); an update for another game version is not downloaded.',
       `${menuKey} opens this menu anywhere in the game (${menuKey} or Esc closes it).`,
     ],
   },
@@ -87,7 +88,7 @@ const INFO = {
       'Icon: icon.png in the folder (optional).',
       'mod.json: "version" is the mod\'s version, "gameVersion" the game version it was made for.',
       'Order: press "Reorder", then drag a pack by its ≡ handle. If two packs change the same file, the higher one wins.',
-      'Updates: "updateUrl" in mod.json points to a version.json with "version" and "download" (a .zip).',
+      'Updates: "updateUrl" in mod.json points to a version.json with "version", "gameVersion" and "download" (a .zip); an update for another game version is not downloaded.',
       `${menuKey} opens this menu anywhere in the game (${menuKey} or Esc closes it).`,
     ],
   },
@@ -306,6 +307,11 @@ function showUpdate(id, result, error) {
     line.classList.add('bad');
   } else if (!result) {
     line.textContent = 'Checking for updates…';
+  } else if (result.needsGameUpdate) {
+    // Made for another game version: not downloaded until the game is updated.
+    line.textContent = `Update v${result.latest} needs a new game version (you have ${result.game}). Update the game first.`;
+    line.classList.add('bad');
+    if (result.notes) line.title = result.notes;
   } else if (result.available) {
     line.textContent = `Update available: v${result.latest}`;
     line.classList.add('new');
@@ -314,7 +320,7 @@ function showUpdate(id, result, error) {
     line.textContent = 'Up to date';
   }
   if (button) {
-    button.hidden = !result?.available;
+    button.hidden = !result?.available || Boolean(result?.needsGameUpdate);
     button.title = result?.available ? `${result.downloadHost}` : '';
   }
 }
@@ -374,6 +380,10 @@ function renderLoader(loader) {
     const line = el('span', 'update new', `Update available: v${result.latest}`);
     line.title = result.notes || '';
     box.append(line, el('span', 'spacer'));
+    if (result.needsGameUpdate) {
+      showGameUpdate(box, result);
+      return;
+    }
     const update = el('button', 'update-button', 'Update');
     update.type = 'button';
     update.title = result.downloadHost || '';
@@ -390,6 +400,49 @@ function renderLoader(loader) {
     .then((result) => { loaderResult = { result }; })
     .catch(() => { loaderResult = { error: true }; }) // no bar when the check fails
     .then(show);
+}
+
+// The new Mano-Loader is made for a newer game version: update the game in
+// Steam, then one button copies the new game files here and installs it.
+function showGameUpdate(box, result) {
+  const steam = result.steam || {};
+  const ready = steam.found && !steam.sameFolder;
+  const update = el('button', 'update-button', 'Update game & Mano-Loader');
+  update.type = 'button';
+  update.disabled = !ready;
+  update.onclick = () => gameUpdateAction(update);
+  box.appendChild(update);
+  const steps = el('div', 'steps');
+  steps.appendChild(el('div', 'bad', `Mano-Loader v${result.latest} needs a new game version. This game is version ${result.game}.`));
+  steps.appendChild(el('div', '', '1. Close the game and update Toast Flipper in Steam.'));
+  steps.appendChild(el('div', '', `2. Start this game again and click "Update game & Mano-Loader": the new game files are copied from Steam and Mano-Loader v${result.latest} is installed.`));
+  steps.appendChild(el('div', '', 'The mods are turned off for this and turned on again if they are made for the new game version.'));
+  if (!steam.found) steps.appendChild(el('div', 'bad', 'Toast Flipper was not found in Steam. Set MOD_STEAM_FOLDER in electron/main.cjs to the game\'s Steam folder.'));
+  else if (steam.sameFolder) steps.appendChild(el('div', 'bad', 'Mano-Loader runs in the Steam folder of the game itself: update the game in Steam, then install Mano-Loader again.'));
+  else {
+    const where = el('div', 'path', `Steam: ${steam.folder}${steam.version ? ` (package.json ${steam.version})` : ''}`);
+    where.setAttribute('translate', 'no');
+    steps.appendChild(where);
+  }
+  box.appendChild(steps);
+}
+
+async function gameUpdateAction(button) {
+  button.disabled = true;
+  button.textContent = 'Updating…';
+  try {
+    const { message, restarting } = await call('gameUpdate');
+    notice(message);
+    loaderResult = { result: { available: false } };
+    renderLoader({});
+    changed = true;
+    if (!restarting) $('restart').hidden = false;
+    render();
+  } catch (error) {
+    notice(error.message, true);
+    button.disabled = false;
+    button.textContent = 'Update game & Mano-Loader';
+  }
 }
 
 async function loaderAction(button, method) {

@@ -37,6 +37,7 @@ const host = {
   loaderUpdate: () => request('__mods/loader-update', {}),
   gameUpdate: () => request('__mods/game-update', {}),
   setOffline: (offline) => request('__mods/set-offline', { offline }),
+  setCommunity: (community) => request('__mods/set-community', { community }),
 };
 const embedded = window.parent !== window;
 const params = new URLSearchParams(location.search);
@@ -120,11 +121,16 @@ function renderOffline(data) {
   const switchNow = Boolean(data.offlineSwitch);
   const switchNext = Boolean(data.offlineSwitchNext);
 
+  // A turned-on mod with "offline": true keeps the game offline anyway: the
+  // Online switch is greyed out (off) until that mod is turned off.
+  const locked = next.length > 0;
+  const shownOff = switchNext || locked;
   const row = el('div', 'online-row');
-  const toggle = el('button', `switch${switchNext ? '' : ' on'}`);
+  const toggle = el('button', `switch${shownOff ? '' : ' on'}`);
   toggle.type = 'button';
+  toggle.disabled = locked;
   toggle.setAttribute('role', 'switch');
-  toggle.setAttribute('aria-checked', String(!switchNext));
+  toggle.setAttribute('aria-checked', String(!shownOff));
   toggle.appendChild(el('span', 'knob'));
   toggle.onclick = async () => {
     toggle.disabled = true;
@@ -135,14 +141,32 @@ function renderOffline(data) {
       render();
     } catch (error) {
       notice(error.message, true);
-      toggle.disabled = false;
+      toggle.disabled = locked;
     }
   };
-  row.append(toggle, el('span', 'online-label', switchNext ? 'Online: off' : 'Online: on'), el('span', 'online-hint', 'Steam login and online servers'));
+  // A disabled button gets no mouse events (and no native tooltip), so the
+  // reason shows in a tooltip of its own around it.
+  let control = toggle;
+  if (locked) {
+    control = el('span', 'switch-wrap');
+    control.tabIndex = 0;
+    const tip = el('span', 'switch-tip', `Online can't be turned on: these mods keep the game offline: ${next.join(', ')}. Turn them off first.`);
+    tip.setAttribute('role', 'tooltip');
+    control.append(toggle, tip);
+  }
+  row.append(control, el('span', 'online-label', shownOff ? 'Online: off' : 'Online: on'), el('span', 'online-hint', 'Steam login, online servers and the normal save'));
   box.appendChild(row);
+  // Community levels offline only matters for an offline run: hidden when the
+  // game plays online (from the next start).
+  if (shownOff) box.appendChild(communitySwitch(data));
 
   const offNow = switchNow || now.length > 0;
   const offNext = switchNext || next.length > 0;
+  // Online runs use the normal game's save, offline runs the copy's own one (main.cjs).
+  box.appendChild(el('div', 'save-now', offNow
+    ? 'Save: the mod save (offline). Your normal save is not touched.'
+    : 'Save: your normal Toast Flipper save (online).'));
+  if (data.communityNow) box.appendChild(el('div', 'save-now', 'Community levels can be loaded now. Times, ghosts, likes and the cloud save stay blocked.'));
   if (offNow) {
     box.appendChild(el('div', 'offline-now', switchNow
       ? 'Online is off right now.'
@@ -153,6 +177,34 @@ function renderOffline(data) {
   } else if (offNext !== offNow) {
     box.appendChild(el('div', 'offline-next', offNext ? 'After a restart, online will be off.' : 'After a restart, online will be on again.'));
   }
+}
+
+// Offline, but community levels may be loaded (main.cjs OFFLINE_COMMUNITY):
+// only the level loading reaches the server, no times or ghosts are sent.
+function communitySwitch(data) {
+  const next = Boolean(data.communitySwitchNext);
+  const row = el('div', 'online-row');
+  const toggle = el('button', `switch${next ? ' on' : ''}`);
+  toggle.type = 'button';
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', String(next));
+  toggle.appendChild(el('span', 'knob'));
+  toggle.onclick = async () => {
+    toggle.disabled = true;
+    try {
+      await call('setCommunity', !next);
+      changed = true;
+      $('restart').hidden = false;
+      render();
+    } catch (error) {
+      notice(error.message, true);
+      toggle.disabled = false;
+    }
+  };
+  row.append(toggle, el('span', 'online-label', next ? 'Community levels offline: on' : 'Community levels offline: off'),
+    el('span', 'online-hint', 'Offline: play community levels. No times, ghosts or likes are sent.'));
+  if (Boolean(data.communitySwitch) !== next) row.appendChild(el('span', 'online-hint', 'After a restart.'));
+  return row;
 }
 
 function notice(text, bad = false) {

@@ -6,42 +6,48 @@
 
 ## Deutsch
 
-### 1.0.1 – 5. Dezember 2026
+### 1.0.2 – 7. Dezember 2026
 
-Für Toast Flipper **1.0.2**.
+Für Toast Flipper **1.0.3**.
 
-#### Spielversion in der version.json
-- Die `version.json` von Mano-Loader und von Mods kann jetzt mit `gameVersion` angeben, für welche Spielversion das Update gemacht ist (ein Text oder eine Liste).
+#### Spielstand
+- **Online** spielst du jetzt mit deinem normalen Toast-Flipper-Spielstand, wie im Steam-Spiel.
+- **Offline** (Online-Schalter aus oder eine Mod mit `"offline": true` an) benutzt die Kopie weiter ihren eigenen Spielstand (`Toast Flipper Mod`). Dein normaler Spielstand bleibt dann unberührt.
+- Das Mods-Menü zeigt unter dem Online-Schalter, welcher Spielstand gerade benutzt wird.
 
-#### Mano-Loader-Update mit Spiel-Update
-- Ist eine neue Mano-Loader-Version für eine andere Spielversion gemacht, erscheint statt **Update** der Knopf **Update game & Mano-Loader** mit einer Anleitung: zuerst Toast Flipper in Steam aktualisieren, dann die Kopie starten und den Knopf klicken.
-- Der Knopf schaltet alle Mods und Packs aus, kopiert die geänderten Spieldateien aus dem Steam-Ordner in die Kopie und installiert die neue Mano-Loader-Version.
-- Danach werden die Mods wieder eingeschaltet, die zur neuen Spielversion passen. Die anderen bleiben aus, bis es ein Update für sie gibt.
-- Dateien, die das laufende Spiel sperrt (z. B. die `.exe`), werden kopiert, sobald sich das Spiel schließt. Danach startet es von selbst neu.
-- Hat Steam das Spiel noch nicht aktualisiert, wird nichts verändert, und es kommt ein Hinweis.
-- Neue Einstellung `MOD_STEAM_FOLDER` für den Steam-Ordner des Spiels. Leer lassen, dann sucht Mano-Loader ihn selbst.
+#### Community-Level offline
+- Neuer Schalter **Community levels offline** neben dem Online-Schalter: Offline lassen sich damit Community-Level laden und spielen.
+- Dafür meldet sich das Spiel bei Steam an. Alle Server bleiben blockiert, außer dem, der die Community-Level lädt.
+- Es werden keine Zeiten, Geister oder Likes gesendet, der Cloud-Spielstand und das Konto werden nicht berührt, und es gibt keine Achievements.
+- Der Schalter erscheint nur, wenn das Spiel offline läuft.
+- Neue Einstellung `MOD_OFFLINE_COMMUNITY` für den Startwert. Standard ist **aus**.
 
-#### Mod-Updates
-- Mod-Updates werden nur noch heruntergeladen, wenn sie zur installierten Spielversion passen. Sonst zeigt das Menü, dass zuerst das Spiel aktualisiert werden muss.
+#### Sonstiges
+- Ist eine Mod mit `"offline": true` an, ist der Online-Schalter ausgegraut, weil das Spiel dann ohnehin offline bleibt.
+- Angepasst an Toast Flipper **1.0.3**.
+- Schalter-Änderungen gelten ab dem nächsten Start.
 
 ---
 
 ## English
 
-### 1.0.1 – December 5, 2026
+### 1.0.2 – December 7, 2026
 
-For Toast Flipper **1.0.2**.
+For Toast Flipper **1.0.3**.
 
-#### Game version in version.json
-- The `version.json` of Mano-Loader and of mods can now say with `gameVersion` which game version the update is made for (a text or a list).
+#### Save
+- **Online** you now play with your normal Toast Flipper save, like in the Steam game.
+- **Offline** (Online switch off or a mod with `"offline": true` on) the copy keeps using its own save (`Toast Flipper Mod`). Your normal save is not touched then.
+- The mods menu shows under the Online switch which save is in use.
 
-#### Mano-Loader update with game update
-- If a new Mano-Loader version is made for another game version, the bar shows the button **Update game & Mano-Loader** with instructions instead of **Update**: first update Toast Flipper in Steam, then start the copy and click the button.
-- The button turns all mods and packs off, copies the changed game files from the Steam folder into the copy and installs the new Mano-Loader version.
-- Then the mods that fit the new game version are turned on again. The others stay off until they have an update.
-- Files the running game locks (e.g. the `.exe`) are copied as soon as the game closes. Then it starts again by itself.
-- If Steam hasn't updated the game yet, nothing is changed and a hint shows.
-- New setting `MOD_STEAM_FOLDER` for the game's Steam folder. Leave it empty and Mano-Loader finds it by itself.
+#### Community levels offline
+- New switch **Community levels offline** next to the Online switch: while offline, community levels can be loaded and played.
+- For this the game logs in with Steam. All servers stay blocked except the one that loads the community levels.
+- No times, ghosts or likes are sent, the cloud save and the account are not touched, and there are no achievements.
+- The switch only shows while the game plays offline.
+- New setting `MOD_OFFLINE_COMMUNITY` for the start value. The default is **off**.
 
-#### Mod updates
-- Mod updates are only downloaded if they fit the installed game version. Otherwise the menu says to update the game first.
+#### Other
+- While a mod with `"offline": true` is on, the Online switch is greyed out, because the game stays offline anyway.
+- Updated for Toast Flipper **1.0.3**.
+- Switch changes apply from the next start.

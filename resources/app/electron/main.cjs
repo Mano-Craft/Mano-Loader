@@ -10,8 +10,9 @@ const { watchForChanges } = require('./dev-watch.cjs');
 const { createModManager } = require('./mods.cjs');
 
 // ── MOD COPY SETTINGS ──────────────────────────────────────────────────────
-// Save folder in %APPDATA% (the original game uses 'Toast Flipper'), so this
-// copy never touches the real save or its Steam Cloud file.
+// Save folder in %APPDATA% for OFFLINE runs, so cheats and mods played
+// offline never touch the real save or its Steam Cloud file. ONLINE runs use
+// the normal game's save ('Toast Flipper'), the same as the Steam game.
 const MOD_SAVE_NAME = 'Toast Flipper Mod';
 const MOD_DEMO_SAVE_NAME = 'Toast Flipper Demo Mod';
 // Steam in this copy. true (the default): logged in with Steam like the
@@ -25,18 +26,25 @@ const MOD_STEAM = true;
 // Only the start value: the Online switch in the mods menu overrides it and
 // is saved in <game folder>\.modloader-settings.json.
 const MOD_OFFLINE = true;
+// Community levels while offline. true: an offline run still logs in with
+// Steam and may load community levels from the game's server, but nothing else
+// goes out: no times, no ghosts, no likes, no cloud save, no achievements.
+// Only the start value: the "Community levels" switch in the mods menu
+// overrides it (saved in .modloader-settings.json). false (the default): offline
+// is fully offline.
+const MOD_OFFLINE_COMMUNITY = false;
 // F12 opens the developer tools (to read errors when something breaks).
 const MOD_DEVTOOLS = true;
 // The game version the mods menu shows and checks mods' "gameVersion" against.
 // '' = the version in package.json. Set by hand when an update keeps the old
 // number there (update 1.0.1 still says 1.0.0) - and again after each update.
-const MOD_GAME_VERSION = '1.0.2';
+const MOD_GAME_VERSION = '1.0.3';
 // The key that opens and closes the mods menu (anywhere in the game, but not
 // while typing in a text field).
 const MOD_MENU_KEY = 'M';
 // The mod loader's own version (shown in the mods menu; a loader update zip
 // is recognized by it).
-const MOD_LOADER_VERSION = '1.0.1';
+const MOD_LOADER_VERSION = '1.0.2';
 // Where the mods menu looks for a newer mod loader: the https address of a
 // version.json like a mod's: { "version": "1.3", "gameVersion": "1.0.3",
 // "download": "https://.../loader.zip", "notes": "..." }. The mods menu shows an
@@ -75,10 +83,8 @@ const DEMO_NAME = 'Toast Flipper Demo';
 // a fresh player without touching your own progress.
 const saveRootArg = isDev && process.argv.find((arg) => arg.startsWith('--save-root='));
 const appDataDir = saveRootArg ? path.resolve(saveRootArg.slice('--save-root='.length)) : app.getPath('appData');
-const fullSaveDir = path.join(appDataDir, MOD_SAVE_NAME);
-const demoSaveDir = path.join(appDataDir, MOD_DEMO_SAVE_NAME);
-app.setPath('userData', EDITION === 'demo' ? demoSaveDir : fullSaveDir);
-const SAVE_FILE = path.join(app.getPath('userData'), 'save.json');
+// MOD: the save folder depends on Online / Offline and is set below, once
+// OFFLINE is known (fullSaveDir, demoSaveDir, SAVE_FILE).
 
 // Dev only: forwarded to the page as window.toastHost flags (src/dev-flags.js).
 // --unlock-all opens every level and skin; --local-server talks to `wrangler dev`.
@@ -136,13 +142,17 @@ function initSteam() {
   if (!steamworks) return;
   // MOD MANAGER: the Online switch (OFFLINE_SWITCH), or a turned-on mod with "offline": true, keeps
   // this run offline.
-  if (OFFLINE) {
+  // With the Community levels switch on, Steam logs in anyway (the server only
+  // sends community levels to verified Steam owners); the network filter in
+  // app.whenReady lets only the level loading through.
+  if (OFFLINE && !OFFLINE_COMMUNITY) {
     console.log(`[mods] offline (no Steam login) because of: ${OFFLINE_SWITCH ? 'the Online switch' : OFFLINE_BECAUSE.join(', ')}`);
     return;
   }
+  if (OFFLINE) console.log('[mods] offline with community levels: Steam login only for loading community levels');
   try {
     steamClient = steamworks.init(STEAM_APP_ID);
-    if (IS_PLAYTEST) grantAchievement(PLAYTEST_ACHIEVEMENT);
+    if (IS_PLAYTEST && !OFFLINE) grantAchievement(PLAYTEST_ACHIEVEMENT);
   } catch (error) {
     // Steam not running, or the game opened without it: everything else still works.
     console.warn('[steam] not available:', error.message);
@@ -195,7 +205,7 @@ function registerGameProtocol() {
         const body = request.method === 'POST' ? await request.json() : {};
         const query = new URL(request.url).searchParams;
         if (pathname === '/__mods/list') {
-          return reply({ ok: true, value: { ...modManager.list(query.get('kind')), offlineNow: OFFLINE_BECAUSE, offlineNext: modManager.offlineMods(), offlineSwitch: OFFLINE_SWITCH, offlineSwitchNext: offlineChoice(), loader: modManager.loaderInfo() } });
+          return reply({ ok: true, value: { ...modManager.list(query.get('kind')), offlineNow: OFFLINE_BECAUSE, offlineNext: modManager.offlineMods(), offlineSwitch: OFFLINE_SWITCH, offlineSwitchNext: offlineChoice(), communityNow: OFFLINE_COMMUNITY, communitySwitch: COMMUNITY_SWITCH, communitySwitchNext: communityChoice(), loader: modManager.loaderInfo() } });
         }
         if (pathname === '/__mods/set-active') return reply({ ok: true, value: modManager.setActive(body.kind, body.id, Boolean(body.active)) });
         if (pathname === '/__mods/set-order') return reply({ ok: true, value: modManager.setOrder(body.kind, body.order) });
@@ -215,6 +225,11 @@ function registerGameProtocol() {
         if (pathname === '/__mods/set-offline' && request.method === 'POST') {
           fs.writeFileSync(LOADER_SETTINGS_FILE, JSON.stringify({ ...loaderSettings(), offline: Boolean(body.offline) }, null, 2));
           return reply({ ok: true, value: offlineChoice() });
+        }
+        // The Community levels switch (only used offline): saved now, used from the next start.
+        if (pathname === '/__mods/set-community' && request.method === 'POST') {
+          fs.writeFileSync(LOADER_SETTINGS_FILE, JSON.stringify({ ...loaderSettings(), offlineCommunity: Boolean(body.community) }, null, 2));
+          return reply({ ok: true, value: communityChoice() });
         }
         if (pathname === '/__mods/open-folder') {
           const message = await shell.openPath(modManager.folder(body.kind));
@@ -400,6 +415,49 @@ function offlineChoice() {
 }
 const OFFLINE_SWITCH = offlineChoice(); // this run
 const OFFLINE = OFFLINE_SWITCH || OFFLINE_BECAUSE.length > 0;
+// The Community levels switch in the mods menu (saved), else MOD_OFFLINE_COMMUNITY.
+function communityChoice() {
+  const saved = loaderSettings().offlineCommunity;
+  return typeof saved === 'boolean' ? saved : MOD_OFFLINE_COMMUNITY;
+}
+const COMMUNITY_SWITCH = communityChoice(); // this run
+// Offline, but community levels may be loaded (needs Steam: MOD_STEAM).
+const OFFLINE_COMMUNITY = OFFLINE && COMMUNITY_SWITCH && MOD_STEAM;
+
+// Save: online = the normal game's save folder ('Toast Flipper', also what
+// Steam Cloud syncs), offline = this copy's own one (MOD_SAVE_NAME). Also the
+// browser storage of the game window lives there, so both are kept apart.
+const fullSaveDir = path.join(appDataDir, OFFLINE ? MOD_SAVE_NAME : FULL_NAME);
+const demoSaveDir = path.join(appDataDir, OFFLINE ? MOD_DEMO_SAVE_NAME : DEMO_NAME);
+app.setPath('userData', EDITION === 'demo' ? demoSaveDir : fullSaveDir);
+const SAVE_FILE = path.join(app.getPath('userData'), 'save.json');
+console.log(`[mods] save: ${OFFLINE ? 'offline' : 'online'} -> ${app.getPath('userData')}`);
+
+// MOD MANAGER: offline with community levels. The game's server (from
+// src/online-leaderboard-config.js) answers only these requests; everything
+// else - times, ghosts, likes, reports, races, the cloud save, the account,
+// other servers - stays blocked, so nothing from an offline run is sent.
+const COMMUNITY_ROUTES = {
+  GET: ['/levels', '/levels/leaderboard', '/ghost'], // the level list, a level's times, a ghost to race against
+  POST: ['/auth/steam', '/levels/get'], // the Steam login, one level
+};
+function gameServerOrigin() {
+  try {
+    const config = fs.readFileSync(path.join(GAME_ROOT, 'online-leaderboard-config.js'), 'utf8');
+    const url = /\burl:\s*'(https:\/\/[^']+)'/.exec(config)?.[1];
+    if (url) return new URL(url).origin;
+  } catch { /* file missing: the default below */ }
+  return 'https://api.lonosgames.com';
+}
+const GAME_SERVER_ORIGIN = gameServerOrigin();
+function communityRequestAllowed(method, url) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  if (parsed.origin !== GAME_SERVER_ORIGIN) return false;
+  const route = parsed.pathname.replace(/\/+$/, '') || '/';
+  if (method === 'OPTIONS') return COMMUNITY_ROUTES.POST.includes(route) || COMMUNITY_ROUTES.GET.includes(route); // CORS check before a POST
+  return (COMMUNITY_ROUTES[method] || []).includes(route);
+}
 
 // Puts the mods menu (src/mods.html) over the game, inside the game window:
 // an iframe added to the game page, so it needs nothing from the game's own
@@ -528,6 +586,9 @@ async function grantAchievement(id) {
 // Steam bridge for the game's own achievement triggers.
 ipcMain.handle('steam:unlockAchievement', async (_event, id) => {
   if (!ALLOWED_ACHIEVEMENTS.has(id)) return false;
+  // MOD MANAGER: no achievements from an offline run (cheat mods), also not
+  // while Steam is logged in for community levels.
+  if (OFFLINE) return false;
   return grantAchievement(id);
 });
 
@@ -537,9 +598,15 @@ app.whenReady().then(() => {
   // working; links still open in the browser; mod update checks run here in
   // the main process and are not affected.
   if (OFFLINE) {
+    // With the Community levels switch on, only the requests that load
+    // community levels may reach the game's server (communityRequestAllowed).
     session.defaultSession.webRequest.onBeforeRequest(
       { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
-      (_details, callback) => callback({ cancel: true }),
+      (details, callback) => {
+        const allowed = OFFLINE_COMMUNITY && communityRequestAllowed(details.method, details.url);
+        if (!allowed && OFFLINE_COMMUNITY) console.log(`[mods] offline: blocked ${details.method} ${details.url.split('?')[0]}`);
+        callback({ cancel: !allowed });
+      },
     );
   }
   initSteam();

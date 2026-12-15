@@ -38,13 +38,13 @@ const MOD_DEVTOOLS = true;
 // The game version the mods menu shows and checks mods' "gameVersion" against.
 // '' = the version in package.json. Set by hand when an update keeps the old
 // number there (update 1.0.1 still says 1.0.0) - and again after each update.
-const MOD_GAME_VERSION = '1.0.3';
+const MOD_GAME_VERSION = '1.0.3.1';
 // The key that opens and closes the mods menu (anywhere in the game, but not
 // while typing in a text field).
 const MOD_MENU_KEY = 'M';
 // The mod loader's own version (shown in the mods menu; a loader update zip
 // is recognized by it).
-const MOD_LOADER_VERSION = '1.0.2';
+const MOD_LOADER_VERSION = '1.0.3';
 // Where the mods menu looks for a newer mod loader: the https address of a
 // version.json like a mod's: { "version": "1.3", "gameVersion": "1.0.3",
 // "download": "https://.../loader.zip", "notes": "..." }. The mods menu shows an
@@ -163,13 +163,219 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
+// MOD MANAGER: the Challenge Run while offline, whatever mods are on. The run
+// stays on this device like the Community Levels: POST /challenge is blocked
+// (communityRequestAllowed), so lives, beaten levels, recordings and
+// highscores are never sent. The levels come from the server with the
+// Community levels switch on, otherwise from the levels published on this
+// device (Developer Tools' local publishing; without it there are none).
+// Served as app://game/__mods/offline-challenge.js and added to the game page
+// only while offline; online the game's own Challenge Run is used.
+function offlineChallengeModule() {
+  return `const SERVER_LEVELS = ${JSON.stringify(Boolean(OFFLINE_COMMUNITY))};
+` + String.raw`const STORE_KEY = 'toast_toss_offline_challenge';
+const LOCAL_LEVELS_KEY = 'toast_toss_local_levels';
+const BEST_KEY = 'toast_toss_challenge_best';
+
+const readJson = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; }
+};
+
+try {
+  const [{ ChallengeRun }, { LIVES, LIVES_PER_LEVEL }, { LEVEL_TAGS }, { serverPost, serverRequest }] = await Promise.all([
+    import('../challenge-run.js'), import('../challenge-rules.js'), import('../community-rules.js'), import('../online-leaderboard.js'),
+  ]);
+  const proto = ChallengeRun.prototype;
+  const gameAdopt = proto._adopt;
+  const BOSS = Number(LEVEL_TAGS?.boss) || 0;
+
+  // { state: the run as the worker would keep it, run: the game's copy of it,
+  //   best: highscores per difficulty, seen: level ids per difficulty }
+  const loadStore = () => {
+    const value = readJson(STORE_KEY, {});
+    return { state: null, run: null, best: {}, seen: {}, ...(value && typeof value === 'object' ? value : {}) };
+  };
+  let store = loadStore();
+  const saveStore = () => localStorage.setItem(STORE_KEY, JSON.stringify(store));
+
+  // The game's run and highscores (from the server) are put aside, not changed.
+  const takeOver = (challenge) => {
+    if (challenge.__offline) return;
+    challenge.__offline = true;
+    const run = store.run;
+    challenge.run = run?.id && LIVES[run.difficulty] && store.state?.id === run.id ? run : null;
+    challenge.best = { ...store.best };
+  };
+  proto._save = function () {
+    store.run = this.run || null;
+    saveStore();
+  };
+  proto._adopt = function (answer) {
+    const serverBest = localStorage.getItem(BEST_KEY);
+    try {
+      return gameAdopt.call(this, answer);
+    } finally {
+      if (serverBest === null) localStorage.removeItem(BEST_KEY);
+      else localStorage.setItem(BEST_KEY, serverBest);
+    }
+  };
+
+  // challenge-run.js open() without its login check: a run on this device needs
+  // no login (levels from the server show their own error).
+  proto.open = async function (notice = '', isError = false) {
+    takeOver(this);
+    const { community } = this;
+    const body = this._panel();
+    body.appendChild(community._notice('Loading…'));
+    body.appendChild(community._backButton('Back', () => community.close()));
+    const here = () => community.screen === 'challenge' && body.isConnected;
+    this.ended = null;
+    this.playing = null;
+    try {
+      await this.sending;
+      if (this.run?.pending) await this._sendWin();
+      else await this._send('state');
+    } catch (error) {
+      if (!here()) return;
+      if (this.run) this._showRun(error.message, true);
+      else this._showStart(error.message, true);
+      return;
+    }
+    if (!here()) return;
+    if (this.run) this._showRun(notice, isError);
+    else if (this.ended) this._finish(this.ended);
+    else this._showStart(notice, isError);
+  };
+
+  const localLevels = () => {
+    const list = readJson(LOCAL_LEVELS_KEY, []);
+    return Array.isArray(list) ? list.filter((level) => level && typeof level.id === 'string' && level.code) : [];
+  };
+  const draw = async (difficulty) => {
+    const seen = new Set(store.seen[difficulty] || []);
+    let pool = [];
+    if (SERVER_LEVELS) {
+      for (let attempt = 0; attempt < 3 && !pool.some((level) => !seen.has(level.id)); attempt += 1) {
+        const page = attempt < 2 ? Math.floor(Math.random() * 10) : 0;
+        const data = await serverRequest('/levels?sort=random&difficulty=' + encodeURIComponent(difficulty) + '&without=' + BOSS + '&page=' + page);
+        pool = (data?.levels || []).filter((level) => typeof level?.id === 'string' && level.id && !(level.tags & BOSS));
+      }
+    } else {
+      pool = localLevels();
+    }
+    if (!pool.length) return { level: null };
+    let fresh = pool.filter((level) => !seen.has(level.id));
+    let restarted = false;
+    if (!fresh.length) {
+      // Local levels: all played, they start over. Server levels: only this
+      // random page was played, so one of them comes again.
+      fresh = pool;
+      if (!SERVER_LEVELS) {
+        seen.clear();
+        restarted = true;
+      }
+    }
+    const pick = fresh[Math.floor(Math.random() * fresh.length)];
+    const details = pick.code ? pick : await serverPost('/levels/get', { id: pick.id });
+    seen.add(pick.id);
+    store.seen[difficulty] = [...seen].slice(-500);
+    return { level: { ...details, id: pick.id, name: details.name || pick.name }, restarted };
+  };
+
+  // What the worker does for POST /challenge, on this device.
+  proto._send = function (action, extra = {}) {
+    takeOver(this);
+    const request = this.sending.then(async () => {
+      const lost = this.run?.lost || 0;
+      const state = store.state;
+      const answer = (more = {}) => ({
+        run: store.state ? { ...store.state, level: store.state.level ? { id: store.state.level.id, name: store.state.level.name } : null } : null,
+        best: { ...store.best },
+        ...more,
+      });
+      const finish = () => {
+        if (store.state && store.state.cleared > (store.best[store.state.difficulty] || 0)) store.best[store.state.difficulty] = store.state.cleared;
+        store.state = null;
+      };
+      const livesLeft = () => state.lives - Math.max(state.lost, Number(lost) || 0);
+      let result;
+      if (action === 'start') {
+        const difficulty = LIVES[extra.difficulty] ? extra.difficulty : 'easy';
+        store.state = { id: 'local-' + Date.now().toString(36), difficulty, lives: LIVES[difficulty], lost: 0, cleared: 0, step: 0, level: null };
+        result = answer();
+      } else if (!state) {
+        result = answer();
+      } else if (action === 'lost') {
+        state.lost = Math.max(state.lost, lost);
+        if (livesLeft() <= 0) finish();
+        result = answer();
+      } else if (action === 'next') {
+        if (livesLeft() <= 0) {
+          finish();
+          result = answer();
+        } else if (state.level) {
+          result = answer({ level: state.level });
+        } else {
+          const { level, restarted } = await draw(state.difficulty);
+          if (level) {
+            state.step += 1;
+            state.lost = 0;
+            state.level = level;
+          }
+          result = answer({ level, restarted });
+        }
+      } else if (action === 'clear') {
+        const gained = LIVES_PER_LEVEL[state.difficulty] || 0;
+        state.lives = livesLeft() + gained;
+        state.lost = 0;
+        state.cleared += 1;
+        state.step += 1;
+        state.level = null;
+        if (state.cleared > (store.best[state.difficulty] || 0)) store.best[state.difficulty] = state.cleared;
+        result = answer({ gained });
+      } else if (action === 'skip') {
+        state.lives = livesLeft() - (LIVES_PER_LEVEL[state.difficulty] || 0);
+        state.lost = 0;
+        state.step += 1;
+        state.level = null;
+        if (state.lives <= 0) finish();
+        result = answer();
+      } else if (action === 'end') {
+        finish();
+        result = answer();
+      } else {
+        result = answer(); // 'state'
+      }
+      saveStore();
+      this._adopt(result);
+      return result;
+    });
+    this.sending = request.catch(() => {});
+    return request;
+  };
+} catch (error) {
+  console.warn('[mods] offline Challenge Run not available:', error?.message || error);
+}
+`;
+}
+
 function registerGameProtocol() {
   protocol.handle('app', async (request) => {
     const { pathname } = new URL(request.url);
     // MOD MANAGER: the game page with every mod script added (mods.cjs).
     if (pathname === '/' || pathname === '/index.html') {
       const html = fs.readFileSync(path.join(GAME_ROOT, 'index.html'), 'utf8');
-      return new Response(modManager.injectModScripts(html), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+      let page = modManager.injectModScripts(html);
+      // Offline: the Challenge Run on this device (offlineChallengeModule).
+      if (OFFLINE) {
+        const tag = '<script type="module" src="__mods/offline-challenge.js"></script>';
+        const end = page.lastIndexOf('</body>');
+        page = end >= 0 ? `${page.slice(0, end)}${tag}\n${page.slice(end)}` : `${page}\n${tag}\n`;
+      }
+      return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    if (pathname === '/__mods/offline-challenge.js' && OFFLINE) {
+      return new Response(offlineChallengeModule(), { headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' } });
     }
     // MOD MANAGER: the story levels that mods replace right now (mods.cjs).
     if (pathname === '/story-levels/index.js') {
@@ -438,8 +644,13 @@ console.log(`[mods] save: ${OFFLINE ? 'offline' : 'online'} -> ${app.getPath('us
 // else - times, ghosts, likes, reports, races, the cloud save, the account,
 // other servers - stays blocked, so nothing from an offline run is sent.
 const COMMUNITY_ROUTES = {
-  GET: ['/levels', '/levels/leaderboard', '/ghost'], // the level list, a level's times, a ghost to race against
-  POST: ['/auth/steam', '/levels/get'], // the Steam login, one level
+  // the level list, a level's times, a ghost to race against, a creator profile,
+  // the Challenge Run leaderboard
+  GET: ['/levels', '/levels/leaderboard', '/ghost', '/creator', '/challenge/leaderboard'],
+  // the Steam login, one level, the levels a player holds the record on (read
+  // only). The Challenge Run itself (POST /challenge) stays blocked: it sends
+  // results; the loader runs it on the device instead (offlineChallengeModule).
+  POST: ['/auth/steam', '/levels/get', '/levels/records'],
 };
 function gameServerOrigin() {
   try {

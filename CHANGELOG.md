@@ -6,48 +6,26 @@
 
 ## Deutsch
 
-### 1.0.2 – 7. Dezember 2026
+### 1.0.3 – 14. Dezember 2026
 
-Für Toast Flipper **1.0.3**.
+Für Toast Flipper **1.0.3.1**.
 
-#### Spielstand
-- **Online** spielst du jetzt mit deinem normalen Toast-Flipper-Spielstand, wie im Steam-Spiel.
-- **Offline** (Online-Schalter aus oder eine Mod mit `"offline": true` an) benutzt die Kopie weiter ihren eigenen Spielstand (`Toast Flipper Mod`). Dein normaler Spielstand bleibt dann unberührt.
-- Das Mods-Menü zeigt unter dem Online-Schalter, welcher Spielstand gerade benutzt wird.
-
-#### Community-Level offline
-- Neuer Schalter **Community levels offline** neben dem Online-Schalter: Offline lassen sich damit Community-Level laden und spielen.
-- Dafür meldet sich das Spiel bei Steam an. Alle Server bleiben blockiert, außer dem, der die Community-Level lädt.
-- Es werden keine Zeiten, Geister oder Likes gesendet, der Cloud-Spielstand und das Konto werden nicht berührt, und es gibt keine Achievements.
-- Der Schalter erscheint nur, wenn das Spiel offline läuft.
-- Neue Einstellung `MOD_OFFLINE_COMMUNITY` für den Startwert. Standard ist **aus**.
-
-#### Sonstiges
-- Ist eine Mod mit `"offline": true` an, ist der Online-Schalter ausgegraut, weil das Spiel dann ohnehin offline bleibt.
-- Angepasst an Toast Flipper **1.0.3**.
-- Schalter-Änderungen gelten ab dem nächsten Start.
+- **Angepasst an Toast Flipper 1.0.3.1.** Das Spiel-Update vom Dezember hat keine neue Versionsnummer, Mano-Loader nennt es deshalb 1.0.3.1 (`MOD_GAME_VERSION`). Mods, die für dieses Update gemacht sind, passen damit wieder zur Spielversion im Mods-Menü.
+- **Community-Level offline:** Mit dem Schalter an lassen sich jetzt auch die neuen Ersteller-Profile und die Rekord-Listen der Community-Level ansehen.
+- Der **Challenge Run** geht jetzt auch offline, egal welche Mods an sind. Er läuft dann lokal auf deinem PC wie die Community-Level: Leben, geschaffte Level, Aufnahmen und Highscores werden nicht an den Server gesendet, die Highscores bleiben auf deinem PC. Mit dem Schalter **Community-Level offline** kommen die Level vom Server und die weltweite Challenge-Run-Bestenliste lässt sich ansehen. Ohne den Schalter kommen die Level nur aus deinen lokal veröffentlichten Leveln (die gibt es mit Developer Tools). Online läuft der Challenge Run ganz normal.
+- Zeiten, Geister und Likes, Veröffentlichen und der Cloud-Spielstand bleiben blockiert.
+- Neue Datei `LICENSE` mit den Lizenzbedingungen.
 
 ---
 
 ## English
 
-### 1.0.2 – December 7, 2026
+### 1.0.3 – December 14, 2026
 
-For Toast Flipper **1.0.3**.
+For Toast Flipper **1.0.3.1**.
 
-#### Save
-- **Online** you now play with your normal Toast Flipper save, like in the Steam game.
-- **Offline** (Online switch off or a mod with `"offline": true` on) the copy keeps using its own save (`Toast Flipper Mod`). Your normal save is not touched then.
-- The mods menu shows under the Online switch which save is in use.
-
-#### Community levels offline
-- New switch **Community levels offline** next to the Online switch: while offline, community levels can be loaded and played.
-- For this the game logs in with Steam. All servers stay blocked except the one that loads the community levels.
-- No times, ghosts or likes are sent, the cloud save and the account are not touched, and there are no achievements.
-- The switch only shows while the game plays offline.
-- New setting `MOD_OFFLINE_COMMUNITY` for the start value. The default is **off**.
-
-#### Other
-- While a mod with `"offline": true` is on, the Online switch is greyed out, because the game stays offline anyway.
-- Updated for Toast Flipper **1.0.3**.
-- Switch changes apply from the next start.
+- **Updated for Toast Flipper 1.0.3.1.** The December game update has no new version number, so Mano-Loader calls it 1.0.3.1 (`MOD_GAME_VERSION`). Mods made for this update match the game version in the mods menu again.
+- **Community levels offline:** with the switch on, the new creator profiles and record lists of community levels can now be viewed too.
+- The **Challenge Run** now also works offline, whatever mods are on. It then runs locally on your PC like the community levels: lives, beaten levels, recordings and highscores are not sent to the server, and the highscores stay on your PC. With the **Community levels offline** switch the levels come from the server and the global Challenge Run leaderboard can be viewed. Without the switch the levels come only from your locally published levels (Developer Tools has those). Online the Challenge Run works as normal.
+- Times, ghosts and likes, publishing and the cloud save stay blocked.
+- New `LICENSE` file with the license terms.

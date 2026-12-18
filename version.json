@@ -1,6 +1,6 @@
 {
-  "version": "1.0.3",
-  "gameVersion": "1.0.3.1",
-  "download": "https://github.com/Mano-Craft/Mano-Loader/releases/download/1.0.3/mano-loader-1.0.3.zip",
-  "notes": "Angepasst an Toast Flipper 1.0.3.1 / Updated for Toast Flipper 1.0.3.1"
+  "version": "1.0.4",
+  "gameVersion": "1.0.4",
+  "download": "https://github.com/Mano-Craft/Mano-Loader/releases/download/1.0.4/mano-loader-1.0.4.zip",
+  "notes": "Angepasst an Toast Flipper 1.0.4, Geister mit Community-Level offline, Spielstand kopieren / Updated for Toast Flipper 1.0.4, ghosts with community levels offline, copy your save"
 }

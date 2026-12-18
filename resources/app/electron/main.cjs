@@ -28,7 +28,8 @@ const MOD_STEAM = true;
 const MOD_OFFLINE = true;
 // Community levels while offline. true: an offline run still logs in with
 // Steam and may load community levels from the game's server, but nothing else
-// goes out: no times, no ghosts, no likes, no cloud save, no achievements.
+// goes out: no own times or ghosts, no likes, no cloud save, no achievements
+// (other players' times and ghosts may be read).
 // Only the start value: the "Community levels" switch in the mods menu
 // overrides it (saved in .modloader-settings.json). false (the default): offline
 // is fully offline.
@@ -38,13 +39,13 @@ const MOD_DEVTOOLS = true;
 // The game version the mods menu shows and checks mods' "gameVersion" against.
 // '' = the version in package.json. Set by hand when an update keeps the old
 // number there (update 1.0.1 still says 1.0.0) - and again after each update.
-const MOD_GAME_VERSION = '1.0.3.1';
+const MOD_GAME_VERSION = '1.0.4';
 // The key that opens and closes the mods menu (anywhere in the game, but not
 // while typing in a text field).
 const MOD_MENU_KEY = 'M';
 // The mod loader's own version (shown in the mods menu; a loader update zip
 // is recognized by it).
-const MOD_LOADER_VERSION = '1.0.3';
+const MOD_LOADER_VERSION = '1.0.4';
 // Where the mods menu looks for a newer mod loader: the https address of a
 // version.json like a mod's: { "version": "1.3", "gameVersion": "1.0.3",
 // "download": "https://.../loader.zip", "notes": "..." }. The mods menu shows an
@@ -366,6 +367,12 @@ function registerGameProtocol() {
     if (pathname === '/' || pathname === '/index.html') {
       const html = fs.readFileSync(path.join(GAME_ROOT, 'index.html'), 'utf8');
       let page = modManager.injectModScripts(html);
+      // The first offline start: offer to copy the normal save (saveCopyModule).
+      if (saveCopyOpen()) {
+        const tag = '<script type="module" src="__mods/save-copy.js"></script>';
+        const end = page.lastIndexOf('</body>');
+        page = end >= 0 ? `${page.slice(0, end)}${tag}\n${page.slice(end)}` : `${page}\n${tag}\n`;
+      }
       // Offline: the Challenge Run on this device (offlineChallengeModule).
       if (OFFLINE) {
         const tag = '<script type="module" src="__mods/offline-challenge.js"></script>';
@@ -373,6 +380,9 @@ function registerGameProtocol() {
         page = end >= 0 ? `${page.slice(0, end)}${tag}\n${page.slice(end)}` : `${page}\n${tag}\n`;
       }
       return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    if (pathname === '/__mods/save-copy.js' && saveCopyOpen()) {
+      return new Response(saveCopyModule(), { headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' } });
     }
     if (pathname === '/__mods/offline-challenge.js' && OFFLINE) {
       return new Response(offlineChallengeModule(), { headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -436,6 +446,10 @@ function registerGameProtocol() {
         if (pathname === '/__mods/set-community' && request.method === 'POST') {
           fs.writeFileSync(LOADER_SETTINGS_FILE, JSON.stringify({ ...loaderSettings(), offlineCommunity: Boolean(body.community) }, null, 2));
           return reply({ ok: true, value: communityChoice() });
+        }
+        // The answer to the save copy question (saveCopyModule).
+        if (pathname === '/__mods/save-copy' && request.method === 'POST' && saveCopyOpen()) {
+          return reply({ ok: true, value: answerSaveCopy(body) });
         }
         if (pathname === '/__mods/open-folder') {
           const message = await shell.openPath(modManager.folder(body.kind));
@@ -639,14 +653,160 @@ app.setPath('userData', EDITION === 'demo' ? demoSaveDir : fullSaveDir);
 const SAVE_FILE = path.join(app.getPath('userData'), 'save.json');
 console.log(`[mods] save: ${OFFLINE ? 'offline' : 'online'} -> ${app.getPath('userData')}`);
 
+// MOD MANAGER: an offline run starts with the mod save, which is empty the
+// first time. Then, after the language picker, the game asks once whether to
+// copy the normal save into it (saveCopyModule). The normal save is only read.
+const ORIGINAL_SAVE_FILE = path.join(appDataDir, EDITION === 'demo' ? DEMO_NAME : FULL_NAME, 'save.json');
+const SAVE_COPY_ASKED_FILE = path.join(app.getPath('userData'), '.mano-loader-save-copy.json');
+// The same keys as the game's save-sync.js hasProgress(): a save that only
+// holds the keys the game writes on every start counts as empty.
+const SAVE_PROGRESS_KEYS = ['toast_toss_unlocked', 'toast_toss_completed_levels', 'toast_toss_best_times', 'toast_toss_crumbs'];
+function saveHasProgress(save) {
+  const data = save?.data;
+  return SAVE_PROGRESS_KEYS.some((key) => {
+    const value = data?.[key];
+    return value != null && !['0', '[]', '{}', ''].includes(value);
+  });
+}
+// Decided at start: offline, the mod save has no progress yet, the question
+// was not answered before and the normal save has something to copy.
+const SAVE_COPY_OFFER = OFFLINE
+  && path.resolve(ORIGINAL_SAVE_FILE) !== path.resolve(SAVE_FILE)
+  && !fs.existsSync(SAVE_COPY_ASKED_FILE)
+  && !saveHasProgress(readSaveFile(SAVE_FILE))
+  && saveHasProgress(readSaveFile(ORIGINAL_SAVE_FILE));
+// Still to ask: once answered (also after a reload of the page) never again.
+function saveCopyOpen() {
+  return SAVE_COPY_OFFER && !fs.existsSync(SAVE_COPY_ASKED_FILE);
+}
+// A copied save waiting for the reload: the game's next save:read gets it, and
+// until then the game's own writes (the old page closing) are ignored.
+let pendingSaveCopy = null;
+function answerSaveCopy(body) {
+  fs.mkdirSync(path.dirname(SAVE_COPY_ASKED_FILE), { recursive: true });
+  fs.writeFileSync(SAVE_COPY_ASKED_FILE, JSON.stringify({ copied: Boolean(body.copy), at: new Date().toISOString() }, null, 2));
+  if (!body.copy) return { copied: false };
+  const original = readSaveFile(ORIGINAL_SAVE_FILE);
+  if (!original?.data || typeof original.data !== 'object') throw new Error('The normal save could not be read.');
+  const data = { ...original.data };
+  // The language just picked stays.
+  if (typeof body.language === 'string' && /^[a-z]{2}$/.test(body.language)) data.toastLanguage = body.language;
+  pendingSaveCopy = { version: Number(original.version) || 1, savedAt: new Date().toISOString(), data };
+  writeSaveFile(JSON.stringify(pendingSaveCopy));
+  console.log(`[mods] save: copied ${ORIGINAL_SAVE_FILE} -> ${SAVE_FILE}`);
+  return { copied: true };
+}
+
+// The question, served as app://game/__mods/save-copy.js and added to the
+// game page only when SAVE_COPY_OFFER is true. Its own texts (it needs no
+// game file and no mod).
+function saveCopyModule() {
+  return String.raw`const TEXTS = {
+  en: ['Copy your save?', 'While the game runs offline, Mano-Loader uses a save of its own, and it is still empty. Do you want to copy your normal save into it? Your normal save stays as it is.', 'Copy save', 'Start fresh', 'Copying…', 'The save could not be copied:'],
+  de: ['Spielstand kopieren?', 'Solange das Spiel offline läuft, nutzt Mano-Loader einen eigenen Spielstand, und der ist noch leer. Möchtest du deinen normalen Spielstand hineinkopieren? Dein normaler Spielstand bleibt, wie er ist.', 'Spielstand kopieren', 'Neu anfangen', 'Wird kopiert…', 'Der Spielstand konnte nicht kopiert werden:'],
+  fr: ['Copier votre sauvegarde ?', 'Tant que le jeu tourne hors ligne, Mano-Loader utilise sa propre sauvegarde, et elle est encore vide. Voulez-vous y copier votre sauvegarde normale ? Votre sauvegarde normale reste inchangée.', 'Copier la sauvegarde', 'Repartir de zéro', 'Copie en cours…', 'La sauvegarde n’a pas pu être copiée :'],
+  it: ['Copiare il salvataggio?', 'Finché il gioco è offline, Mano-Loader usa un salvataggio proprio, ancora vuoto. Vuoi copiarci il tuo salvataggio normale? Il salvataggio normale resta com’è.', 'Copia salvataggio', 'Ricomincia da capo', 'Copia in corso…', 'Impossibile copiare il salvataggio:'],
+  es: ['¿Copiar tu partida?', 'Mientras el juego funciona sin conexión, Mano-Loader usa una partida propia, que aún está vacía. ¿Quieres copiar en ella tu partida normal? Tu partida normal no cambia.', 'Copiar partida', 'Empezar de cero', 'Copiando…', 'No se pudo copiar la partida:'],
+  zh: ['复制存档？', '游戏离线运行时，Mano-Loader 使用自己的存档，目前还是空的。要把你的正常存档复制进去吗？你的正常存档保持不变。', '复制存档', '重新开始', '正在复制…', '无法复制存档：'],
+  ja: ['セーブデータをコピーしますか？', 'オフラインで動いている間、Mano-Loader は専用のセーブデータを使います（まだ空です）。いつものセーブデータをコピーしますか？いつものセーブデータはそのままです。', 'セーブをコピー', '最初から始める', 'コピー中…', 'セーブデータをコピーできませんでした：'],
+  ko: ['저장 데이터를 복사할까요?', '게임이 오프라인으로 실행되는 동안 Mano-Loader는 자체 저장 데이터를 쓰며, 아직 비어 있어요. 평소 저장 데이터를 여기로 복사할까요? 평소 저장 데이터는 그대로 남아요.', '저장 데이터 복사', '새로 시작', '복사 중…', '저장 데이터를 복사할 수 없어요:'],
+  pt: ['Copiar seu progresso?', 'Enquanto o jogo roda offline, o Mano-Loader usa um save próprio, que ainda está vazio. Quer copiar seu save normal para ele? Seu save normal continua como está.', 'Copiar save', 'Começar do zero', 'Copiando…', 'Não foi possível copiar o save:'],
+};
+const OWN_ID = 'mano-loader-save-copy';
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Something still covers the game: the language picker or the logo intro.
+function covered() {
+  return [...document.body.children].some((element) => {
+    if (element.id === OWN_ID || element.id === 'toast-mods-menu') return false;
+    const style = getComputedStyle(element);
+    return style.position === 'fixed' && style.display !== 'none' && Number(style.zIndex) >= 10000;
+  });
+}
+
+async function ask() {
+  // After the language picker (the game stores the language once one is picked).
+  while (!localStorage.getItem('toastLanguage') || !document.querySelector('#game-container canvas') || covered()) await wait(250);
+  await wait(300);
+  const language = localStorage.getItem('toastLanguage');
+  const [title, text, copyLabel, freshLabel, copyingLabel, failedLabel] = TEXTS[language] || TEXTS.en;
+
+  const overlay = document.createElement('div');
+  overlay.id = OWN_ID;
+  overlay.setAttribute('translate', 'no');
+  overlay.style.cssText = 'position:fixed; inset:0; z-index:2147482000; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.6); font-family:\'Lonos\',system-ui,sans-serif;';
+  const panel = document.createElement('div');
+  panel.style.cssText = 'box-sizing:border-box; width:min(520px, calc(100vw - 28px)); padding:28px 30px; border:3px solid #c8843c; border-radius:18px; background:#fff3dc; color:#332014; text-align:center; box-shadow:0 14px 28px rgba(0,0,0,0.5);';
+  const heading = document.createElement('div');
+  heading.textContent = title;
+  heading.style.cssText = 'font-size:30px; font-weight:900; margin-bottom:14px; text-shadow:2px 2px 0 #fff;';
+  const body = document.createElement('div');
+  body.textContent = text;
+  body.style.cssText = 'font-size:17px; line-height:1.4; margin-bottom:20px;';
+  const note = document.createElement('div');
+  note.style.cssText = 'min-height:20px; font-size:15px; color:#b03a1d; margin-bottom:10px;';
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex; justify-content:center; gap:12px; flex-wrap:wrap;';
+  const button = (label, background) => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = label;
+    element.style.cssText = 'min-width:170px; padding:12px 18px; border:2px solid #ffcf7a; border-radius:12px; background:' + background + '; color:#fff; font:20px \'Lonos\',system-ui,sans-serif; text-shadow:1px 1px 0 #000; cursor:pointer;';
+    return element;
+  };
+  const copy = button(copyLabel, '#3c7a37');
+  const fresh = button(freshLabel, '#8e5b34');
+  row.append(copy, fresh);
+  panel.append(heading, body, note, row);
+  overlay.appendChild(panel);
+  // Clicks and keys stay in the question, not in the menu behind it.
+  for (const type of ['pointerdown', 'mousedown', 'click', 'keydown']) overlay.addEventListener(type, (event) => event.stopPropagation());
+  document.body.appendChild(overlay);
+
+  const answer = async (wantCopy) => {
+    copy.disabled = true;
+    fresh.disabled = true;
+    if (wantCopy) copy.textContent = copyingLabel;
+    try {
+      const response = await fetch('__mods/save-copy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ copy: wantCopy, language }),
+      });
+      const result = await response.json();
+      if (!result.ok) throw new Error(result.error || String(response.status));
+      if (result.value?.copied) {
+        // The game loads the copied save on the next start of the page.
+        location.reload();
+        return;
+      }
+      overlay.remove();
+    } catch (error) {
+      note.textContent = failedLabel + ' ' + error.message;
+      copy.textContent = copyLabel;
+      copy.disabled = false;
+      fresh.disabled = false;
+    }
+  };
+  copy.onclick = () => answer(true);
+  fresh.onclick = () => answer(false);
+}
+
+ask().catch((error) => console.warn('[mods] save copy:', error));
+`;
+}
+
 // MOD MANAGER: offline with community levels. The game's server (from
 // src/online-leaderboard-config.js) answers only these requests; everything
 // else - times, ghosts, likes, reports, races, the cloud save, the account,
 // other servers - stays blocked, so nothing from an offline run is sent.
 const COMMUNITY_ROUTES = {
   // the level list, a level's times, a ghost to race against, a creator profile,
-  // the Challenge Run leaderboard
-  GET: ['/levels', '/levels/leaderboard', '/ghost', '/creator', '/challenge/leaderboard'],
+  // the Challenge Run leaderboard, the player search and a player's profile
+  // (read only; the own profile, POST /profile/set, is not sent), and a story
+  // level's times: the game picks the ghosts to race from them (ghost-switch.js,
+  // the 🏆 board). Times are still never sent (POST /submit stays blocked).
+  GET: ['/levels', '/levels/leaderboard', '/leaderboard', '/ghost', '/creator', '/challenge/leaderboard', '/players', '/player'],
   // the Steam login, one level, the levels a player holds the record on (read
   // only). The Challenge Run itself (POST /challenge) stays blocked: it sends
   // results; the loader runs it on the device instead (offlineChallengeModule).
@@ -718,14 +878,21 @@ function showModsMenu(win, url = 'app://game/mods.html?kind=mods', { toggle = fa
   win.webContents.executeJavaScript(code).catch((error) => console.warn('[mods] menu:', error.message));
 }
 
-ipcMain.handle('save:read', () => ({
-  own: readSaveFile(SAVE_FILE),
-  demo: EDITION === 'full' ? readSaveFile(path.join(demoSaveDir, 'save.json')) : null,
-}));
-ipcMain.handle('save:write', (_event, json) => writeSaveFile(json));
+ipcMain.handle('save:read', () => {
+  // MOD MANAGER: a save just copied (answerSaveCopy) is loaded now.
+  const copied = pendingSaveCopy;
+  pendingSaveCopy = null;
+  return {
+    own: copied || readSaveFile(SAVE_FILE),
+    demo: EDITION === 'full' ? readSaveFile(path.join(demoSaveDir, 'save.json')) : null,
+  };
+});
+// MOD MANAGER: while a copied save waits for the reload, the closing page's
+// writes would overwrite it; they are ignored.
+ipcMain.handle('save:write', (_event, json) => (pendingSaveCopy ? true : writeSaveFile(json)));
 ipcMain.on('save:writeSync', (event, json) => {
   try {
-    event.returnValue = writeSaveFile(json);
+    event.returnValue = pendingSaveCopy ? true : writeSaveFile(json);
   } catch {
     event.returnValue = false;
   }

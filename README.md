@@ -1,10 +1,10 @@
-# Mano-Loader 1.0.4
+# Mano-Loader 1.0.5
 
 Ein Mod-Loader für Toast Flipper · A mod loader for Toast Flipper
 
 **[Deutsch](#deutsch) · [English](#english)**
 
-Für Spielversion **1.0.4**.
+Für Spielversion **1.0.6**.
 
 ---
 
@@ -113,7 +113,7 @@ mods\Meine Mod\
 Mano-Loader sucht automatisch unter `https://mano-craft.github.io/Mano-Loader/version.json` nach Updates (Einstellung `MOD_LOADER_UPDATE_URL` in `electron\main.cjs`). Das Format ist dasselbe wie bei Mods, die ZIP enthält Mano-Loader.
 
 - Gibt es eine neuere Version, erscheint oben im Menü eine Leiste mit **Update**.
-- In der `version.json` steht mit `gameVersion` die Spielversion, für die diese Mano-Loader-Version gemacht ist, z. B. `{ "version": "1.0.4", "gameVersion": "1.0.4", "download": "…" }`.
+- In der `version.json` steht mit `gameVersion` die Spielversion, für die diese Mano-Loader-Version gemacht ist, z. B. `{ "version": "1.0.5", "gameVersion": "1.0.6", "download": "…" }`.
 - **Neue Spielversion:** Ist Mano-Loader für eine andere Spielversion gemacht als die installierte, erscheint statt **Update** der Knopf **Update game & Mano-Loader** mit einer Anleitung:
   1. Spiel schließen und Toast Flipper in Steam aktualisieren.
   2. Die Kopie wieder starten und **Update game & Mano-Loader** klicken. Alle Mods und Packs werden ausgeschaltet, die geänderten Spieldateien werden aus dem Steam-Ordner in die Kopie kopiert, und die neue Mano-Loader-Version wird installiert. Danach werden die Mods wieder eingeschaltet, die für die neue Spielversion gemacht sind (oder keine `gameVersion` haben). Die anderen bleiben aus, bis es ein Update für sie gibt.
@@ -132,7 +132,7 @@ Mano-Loader sucht automatisch unter `https://mano-craft.github.io/Mano-Loader/ve
 | `MOD_OFFLINE` | `true` | Startwert für den Online-Schalter |
 | `MOD_OFFLINE_COMMUNITY` | `false` | Startwert für den Schalter „Community-Level offline“ |
 | `MOD_DEVTOOLS` | `true` | F12 öffnet die Entwicklerkonsole |
-| `MOD_GAME_VERSION` | `'1.0.4'` | Spielversion, die das Menü anzeigt und mit `gameVersion` vergleicht |
+| `MOD_GAME_VERSION` | `'1.0.6'` | Spielversion, die das Menü anzeigt und mit `gameVersion` vergleicht |
 | `MOD_MENU_KEY` | `'M'` | Taste für das Mods-Menü |
 | `MOD_LOADER_UPDATE_URL` | `https://mano-craft.github.io/Mano-Loader/version.json` | Update-Link für Mano-Loader (leer = keine Prüfung) |
 | `MOD_STEAM_FOLDER` | `''` | Steam-Ordner des Spiels, aus dem **Update game & Mano-Loader** kopiert (leer = selbst suchen), z. B. `'E:\\Games\\Steam\\steamapps\\common\\Toast Flipper'` |
@@ -240,7 +240,7 @@ mods\My Mod\
 Mano-Loader looks for updates at `https://mano-craft.github.io/Mano-Loader/version.json` by itself (setting `MOD_LOADER_UPDATE_URL` in `electron\main.cjs`). The format is the same as for mods, but the zip holds Mano-Loader.
 
 - When a newer version exists, a bar with **Update** shows at the top of the menu.
-- `gameVersion` in `version.json` is the game version this Mano-Loader version is made for, e.g. `{ "version": "1.0.4", "gameVersion": "1.0.4", "download": "…" }`.
+- `gameVersion` in `version.json` is the game version this Mano-Loader version is made for, e.g. `{ "version": "1.0.5", "gameVersion": "1.0.6", "download": "…" }`.
 - **New game version:** if Mano-Loader is made for another game version than the installed one, the bar shows the button **Update game & Mano-Loader** with instructions instead of **Update**:
   1. Close the game and update Toast Flipper in Steam.
   2. Start the copy again and click **Update game & Mano-Loader**. All mods and packs are turned off, the changed game files are copied from the Steam folder into the copy, and the new Mano-Loader version is installed. Then the mods made for the new game version (or without `gameVersion`) are turned on again. The others stay off until they have an update.
@@ -259,7 +259,7 @@ Mano-Loader looks for updates at `https://mano-craft.github.io/Mano-Loader/versi
 | `MOD_OFFLINE` | `true` | Start value of the Online switch |
 | `MOD_OFFLINE_COMMUNITY` | `false` | Start value of the "Community levels offline" switch |
 | `MOD_DEVTOOLS` | `true` | F12 opens the developer console |
-| `MOD_GAME_VERSION` | `'1.0.4'` | Game version the menu shows and compares with `gameVersion` |
+| `MOD_GAME_VERSION` | `'1.0.6'` | Game version the menu shows and compares with `gameVersion` |
 | `MOD_MENU_KEY` | `'M'` | Key for the mods menu |
 | `MOD_LOADER_UPDATE_URL` | `https://mano-craft.github.io/Mano-Loader/version.json` | Update link for Mano-Loader (empty = no check) |
 | `MOD_STEAM_FOLDER` | `''` | The game's Steam folder that **Update game & Mano-Loader** copies from (empty = find it), e.g. `'E:\\Games\\Steam\\steamapps\\common\\Toast Flipper'` |

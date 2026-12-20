@@ -39,13 +39,13 @@ const MOD_DEVTOOLS = true;
 // The game version the mods menu shows and checks mods' "gameVersion" against.
 // '' = the version in package.json. Set by hand when an update keeps the old
 // number there (update 1.0.1 still says 1.0.0) - and again after each update.
-const MOD_GAME_VERSION = '1.0.4';
+const MOD_GAME_VERSION = '1.0.6';
 // The key that opens and closes the mods menu (anywhere in the game, but not
 // while typing in a text field).
 const MOD_MENU_KEY = 'M';
 // The mod loader's own version (shown in the mods menu; a loader update zip
 // is recognized by it).
-const MOD_LOADER_VERSION = '1.0.4';
+const MOD_LOADER_VERSION = '1.0.5';
 // Where the mods menu looks for a newer mod loader: the https address of a
 // version.json like a mod's: { "version": "1.3", "gameVersion": "1.0.3",
 // "download": "https://.../loader.zip", "notes": "..." }. The mods menu shows an

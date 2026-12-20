@@ -6,6 +6,14 @@
 
 ## Deutsch
 
+### 1.0.5 – 20. Dezember 2026
+
+Für Toast Flipper **1.0.6**.
+
+- **Angepasst an Toast Flipper 1.0.6** (`MOD_GAME_VERSION`). Mods, die für 1.0.6 gemacht sind, passen damit zur Spielversion im Mods-Menü.
+- Offline bleiben auch die neuen Server-Funktionen von 1.0.5 und 1.0.6 blockiert: die Geschenke des Winter-Events (senden und öffnen über den Server). Offline gibt es deshalb keine Geschenke vom Server. Zeiten, Likes, Veröffentlichen, das Krümelkonto auf dem Server und der Cloud-Spielstand bleiben wie bisher blockiert.
+- Steam Workshop ist im Spiel noch ausgeschaltet und mit Mano-Loader nicht da.
+
 ### 1.0.4 – 18. Dezember 2026
 
 Für Toast Flipper **1.0.4**.
@@ -21,8 +29,9 @@ Für Toast Flipper **1.0.4**.
 Für Toast Flipper **1.0.3** (mit dem Spiel-Update vom Dezember).
 
 - **Angepasst an das Spiel-Update vom Dezember** (ohne neue Versionsnummer).
-- **Community-Level offline:** Mit dem Schalter an lassen sich jetzt auch die neuen Ersteller-Profile und die Rekord-Listen der Community-Level ansehen (nur lesen). Zeiten, Geister, Likes und Veröffentlichen bleiben blockiert.
+- **Community-Level offline:** Mit dem Schalter an lassen sich jetzt auch die neuen Ersteller-Profile und die Rekord-Listen der Community-Level ansehen.
 - Der **Challenge Run** geht jetzt auch offline, egal welche Mods an sind. Er läuft dann lokal auf deinem PC wie die Community-Level: Leben, geschaffte Level, Aufnahmen und Highscores werden nicht an den Server gesendet, die Highscores bleiben auf deinem PC. Mit dem Schalter **Community-Level offline** kommen die Level vom Server und die weltweite Challenge-Run-Bestenliste lässt sich ansehen. Ohne den Schalter kommen die Level nur aus deinen lokal veröffentlichten Leveln (die gibt es mit Developer Tools). Online läuft der Challenge Run ganz normal.
+- Zeiten, Geister und Likes, Veröffentlichen und der Cloud-Spielstand bleiben blockiert.
 - Neue Datei `LICENSE` mit den Lizenzbedingungen.
 
 ### 1.0.2 – 7. Dezember 2026
@@ -112,6 +121,14 @@ Erste Veröffentlichung. Für Toast Flipper **1.0.2**.
 
 ## English
 
+### 1.0.5 – December 20, 2026
+
+For Toast Flipper **1.0.6**.
+
+- **Updated for Toast Flipper 1.0.6** (`MOD_GAME_VERSION`). Mods made for 1.0.6 match the game version in the mods menu.
+- Offline, the new server features of 1.0.5 and 1.0.6 stay blocked too: the Winter Event gifts (sending and opening through the server). So offline there are no gifts from the server. Times, likes, publishing, the crumb account on the server and the cloud save stay blocked as before.
+- Steam Workshop is still turned off in the game and is not there with Mano-Loader.
+
 ### 1.0.4 – December 18, 2026
 
 For Toast Flipper **1.0.4**.
@@ -127,8 +144,9 @@ For Toast Flipper **1.0.4**.
 For Toast Flipper **1.0.3** (with the December game update).
 
 - **Updated for the December game update** (without a new version number).
-- **Community levels offline:** with the switch on, the new creator profiles and record lists of community levels can now be viewed too (read only). Times, ghosts, likes and publishing stay blocked.
+- **Community levels offline:** with the switch on, the new creator profiles and record lists of community levels can now be viewed too.
 - The **Challenge Run** now also works offline, whatever mods are on. It then runs locally on your PC like the community levels: lives, beaten levels, recordings and highscores are not sent to the server, and the highscores stay on your PC. With the **Community levels offline** switch the levels come from the server and the global Challenge Run leaderboard can be viewed. Without the switch the levels come only from your locally published levels (Developer Tools has those). Online the Challenge Run works as normal.
+- Times, ghosts and likes, publishing and the cloud save stay blocked.
 - New `LICENSE` file with the license terms.
 
 ### 1.0.2 – December 7, 2026
